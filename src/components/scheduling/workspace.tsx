@@ -60,35 +60,53 @@ function EmptyState({ title, description }: { title: string; description: string
   return <CrewEmpty title={title} description={description} />;
 }
 
-function FlightList({ flights, aircraft, onSelect }: { flights: ScheduledFlight[]; aircraft: LiveAircraft[]; onSelect: (flight: ScheduledFlight) => void }) {
+function FlightList({ flights, aircraft, admin, pilotId, onSelect, onQuickApprove, onQuickReject }: {
+  flights: ScheduledFlight[];
+  aircraft: LiveAircraft[];
+  admin?: boolean;
+  pilotId?: number;
+  onSelect: (flight: ScheduledFlight) => void;
+  onQuickApprove?: (flight: ScheduledFlight) => void;
+  onQuickReject?: (flight: ScheduledFlight) => void;
+}) {
   const { t } = useI18n();
   if (!flights.length) return <EmptyState title={t("No flights to show", "暂无符合条件的航班")} description={t("Try another filter, or request a flight for an available aircraft.", "请尝试切换筛选条件，或为可用飞机申请新航段。")} />;
-  return <div className="space-y-1.5">{flights.map((flight) => {
+  return <div className="space-y-2">{flights.map((flight) => {
     const tail = aircraft.find((item) => item.id === flight.live_aircraft_id);
     const pendingCrew = flight.members.filter((member) => member.status === "pending").length;
+    const canQuickReview = Boolean(admin && ["pending", "needs_review"].includes(flight.status));
+    const seats = crewCount(flight);
+    const canJoin = Boolean(!admin && pilotId && flight.status === "approved" && flight.captain_id !== pilotId && !flight.members.some(m => m.pilot_id === pilotId && ["pending", "approved"].includes(m.status)) && seats < 3);
     return (
-      <CrewFlightRow
-        key={flight.id}
-        flightnum={flight.callsign || tail?.registration || "Flight"}
-        liveryname={tail?.liveryname}
-        badge={<StatusBadge flight={flight} />}
-        subtitle={<>
-          <span className="block">{tail?.registration || tail?.name || t("Live aircraft", "实时飞机")}</span>
-          <span className="mt-1 block whitespace-normal font-mono tabular-nums">{t("Requested", "申请时间")} {formatRequestTime(flight.created_at)}</span>
-        </>}
-        departure={flight.departure}
-        arrival={flight.arrival}
-        routeMeta={formatUtc(flight.scheduled_departure)}
-        onClick={() => onSelect(flight)}
-        trailing={
-          <span className="text-[12px] text-[var(--v2-text-text-faint,#737373)]">
-            {flight.captain?.callsign || flight.captain?.name || "—"}
-            {" · "}
-            {crewCount(flight)}/3
-            {pendingCrew ? ` · ${pendingCrew} ${t("pending", "待批")}` : ""}
-          </span>
-        }
-      />
+      <div key={flight.id} className="space-y-1.5">
+        <CrewFlightRow
+          flightnum={flight.callsign || tail?.registration || "Flight"}
+          liveryname={tail?.liveryname}
+          badge={<StatusBadge flight={flight} />}
+          subtitle={<>
+            <span className="block">{tail?.registration || tail?.name || t("Live aircraft", "实时飞机")} · {flight.captain?.callsign || flight.captain?.name || "—"}</span>
+            <span className="mt-1 block whitespace-normal font-mono tabular-nums">{t("Requested", "申请时间")} {formatRequestTime(flight.created_at)}</span>
+          </>}
+          departure={flight.departure}
+          arrival={flight.arrival}
+          routeMeta={formatUtc(flight.scheduled_departure)}
+          onClick={() => onSelect(flight)}
+          trailing={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <span className="text-[12px] text-[var(--v2-text-text-faint,#737373)]">
+                {seats}/3{pendingCrew ? ` · ${pendingCrew} ${t("pending", "待批")}` : ""}
+              </span>
+              {canJoin && <Badge variant="outline" className="text-[11px]">{t("Join crew", "可加入机组")}</Badge>}
+            </div>
+          }
+        />
+        {canQuickReview && onQuickApprove && onQuickReject && (
+          <div className="flex flex-wrap items-center justify-end gap-2 px-1">
+            <Button size="sm" className="h-7 px-3 text-xs" onClick={() => onQuickApprove(flight)}>{t("Approve", "批准")}</Button>
+            <Button size="sm" variant="outline" className="h-7 px-3 text-xs" onClick={() => onQuickReject(flight)}>{t("Reject", "驳回")}</Button>
+          </div>
+        )}
+      </div>
     );
   })}</div>;
 }
@@ -217,7 +235,15 @@ export function SchedulingWorkspace({ admin = false }: { admin?: boolean }) {
           {!admin && flightTab === "flights" && ["upcoming", "all"].includes(statusFilter) && unscheduledAircraft.length > 0 && <section aria-label="Unscheduled aircraft">
             <LiveFleet aircraft={unscheduledAircraft} admin={false} title={t("Unscheduled aircraft", "空闲可飞飞机")} description={t("These active aircraft have no pending requests, approved flights, or flights in progress in Crew Center. Request a flight from their confirmed airport.", "以下飞机当前没有排队或执飞中的航段，可直接从其停场机场申请执飞。")} onAdd={() => setAircraftEditor({})} onEdit={aircraft => setAircraftEditor({ aircraft })} onRequest={aircraft => setFlightForm({ aircraftId: aircraft.id })} onSchedules={aircraft => setScheduleAircraftId(aircraft.id)} />
           </section>}
-          <FlightList flights={visibleFlights} aircraft={data.aircraft} onSelect={(flight) => { setActionError(""); setDetailId(flight.id); }} />
+          <FlightList
+            flights={visibleFlights}
+            aircraft={data.aircraft}
+            admin={admin}
+            pilotId={data.pilotId}
+            onSelect={(flight) => { setActionError(""); setDetailId(flight.id); }}
+            onQuickApprove={(flight) => ask(flight, "approve", "Approve this flight?", "The aircraft’s location, existing reservations, and crew eligibility will be checked.")}
+            onQuickReject={(flight) => ask(flight, "reject", "Reject this flight?", "Give the captain a reason so they can update their plans.", { reasonRequired: true })}
+          />
         </TabsContent>)}
         <TabsContent value="fleet" className="space-y-4">
           <LiveFleet aircraft={data.aircraft} admin={admin} onAdd={() => setAircraftEditor({})} onEdit={aircraft => setAircraftEditor({ aircraft })} onRequest={aircraft => setFlightForm({ aircraftId: aircraft.id })} onSchedules={aircraft => setScheduleAircraftId(aircraft.id)} />
