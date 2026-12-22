@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => {
   const destroy = vi.fn().mockResolvedValue(1);
   const bulkCreate = vi.fn().mockResolvedValue([]);
-  const create = vi.fn();
+  const routeBulkCreate = vi.fn();
   const count = vi.fn();
   const findAll = vi.fn();
   const transaction = vi.fn(async (cb: (t: any) => Promise<any>) => cb({}));
@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => {
   return {
     authorize: vi.fn(),
     Route: {
-      create,
+      bulkCreate: routeBulkCreate,
       count,
       destroy,
     },
@@ -60,10 +60,10 @@ describe("Route Bulk Import API & Utilities", () => {
       { id: 20, name: "Airbus A350-900", liveryname: "Generic" },
     ]);
     mocks.Route.count.mockResolvedValue(42);
-    mocks.Route.create.mockImplementation(async (data: any) => ({
-      id: Math.floor(Math.random() * 1000) + 1,
-      ...data,
-    }));
+    let nextId = 1;
+    mocks.Route.bulkCreate.mockImplementation(async (rows: any[]) =>
+      rows.map((data) => ({ id: nextId++, ...data })),
+    );
   });
 
   describe("convertDurationToSeconds", () => {
@@ -236,11 +236,42 @@ describe("Route Bulk Import API & Utilities", () => {
       expect(data.clearedCount).toBe(0);
       expect(mocks.Route.destroy).not.toHaveBeenCalled();
       expect(mocks.RouteAircraft.destroy).not.toHaveBeenCalled();
-      expect(mocks.Route.create).toHaveBeenCalledTimes(1);
+      expect(mocks.Route.bulkCreate).toHaveBeenCalledTimes(1);
       expect(mocks.RouteAircraft.bulkCreate).toHaveBeenCalledWith(
         expect.arrayContaining([{ routeid: expect.any(Number), aircraftid: 10 }]),
         expect.any(Object),
       );
+    });
+
+    it("inserts large imports in batches instead of one query per route", async () => {
+      const routes = Array.from({ length: 1200 }, (_, i) => ({
+        fltnum: `CZ${i + 1}`,
+        dep: "ZGGG",
+        arr: "ZBAA",
+        duration: "3:00",
+        aircraftNames: ["B787"],
+      }));
+
+      const res = await POST(
+        new Request("http://localhost/api/admin/routes/bulk-import", {
+          method: "POST",
+          body: JSON.stringify({
+            mode: "import",
+            importType: "append",
+            routes,
+            mappings: { B787: 10 },
+          }),
+        }),
+      );
+
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.createdCount).toBe(1200);
+      expect(mocks.Route.bulkCreate).toHaveBeenCalledTimes(3);
+      expect(mocks.RouteAircraft.bulkCreate).toHaveBeenCalledTimes(3);
+      const links = mocks.RouteAircraft.bulkCreate.mock.calls.flatMap((call: any[]) => call[0]);
+      expect(links).toHaveLength(1200);
+      expect(links[1199]).toEqual({ routeid: 1200, aircraftid: 10 });
     });
 
     it("imports in overwrite mode by purging existing routes first", async () => {
@@ -274,7 +305,7 @@ describe("Route Bulk Import API & Utilities", () => {
       expect(data.importType).toBe("overwrite");
       expect(mocks.RouteAircraft.destroy).toHaveBeenCalled();
       expect(mocks.Route.destroy).toHaveBeenCalled();
-      expect(mocks.Route.create).toHaveBeenCalledTimes(1);
+      expect(mocks.Route.bulkCreate).toHaveBeenCalledTimes(1);
     });
   });
 });

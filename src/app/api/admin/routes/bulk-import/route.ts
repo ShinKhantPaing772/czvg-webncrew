@@ -16,6 +16,9 @@ import {
 // Mark this route as dynamic to prevent static optimization
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+export const maxDuration = 60;
+
+const INSERT_BATCH_SIZE = 500;
 
 export async function POST(request: Request) {
   try {
@@ -201,34 +204,42 @@ export async function POST(request: Request) {
 
         const created: CreatedRouteSummary[] = [];
 
-        for (const routeData of validatedRoutes) {
-          const route = await models.Route.create(
-            {
+        // Row-by-row inserts exceed the serverless function time limit on large CSVs.
+        for (let start = 0; start < validatedRoutes.length; start += INSERT_BATCH_SIZE) {
+          const batch = validatedRoutes.slice(start, start + INSERT_BATCH_SIZE);
+          const routes = await models.Route.bulkCreate(
+            batch.map((routeData) => ({
               fltnum: routeData.fltnum,
               dep: routeData.dep,
               arr: routeData.arr,
               duration: routeData.durationInSeconds,
               notes: routeData.notes,
-            },
-            { transaction },
+            })),
+            { transaction, returning: true },
           );
 
-          if (routeData.aircraftIds.length > 0) {
+          const routeAircraft = routes.flatMap((route: any, index: number) =>
+            batch[index].aircraftIds.map((aircraftId: number) => ({
+              routeid: route.id,
+              aircraftid: aircraftId,
+            })),
+          );
+
+          for (let i = 0; i < routeAircraft.length; i += INSERT_BATCH_SIZE) {
             await models.RouteAircraft.bulkCreate(
-              routeData.aircraftIds.map((aircraftId: number) => ({
-                routeid: route.id,
-                aircraftid: aircraftId,
-              })),
+              routeAircraft.slice(i, i + INSERT_BATCH_SIZE),
               { transaction },
             );
           }
 
-          created.push({
-            id: route.id,
-            fltnum: route.fltnum,
-            dep: route.dep,
-            arr: route.arr,
-          });
+          for (const route of routes) {
+            created.push({
+              id: route.id,
+              fltnum: route.fltnum,
+              dep: route.dep,
+              arr: route.arr,
+            });
+          }
         }
 
         return { created, clearedCount };
