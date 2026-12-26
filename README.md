@@ -11,7 +11,7 @@ virtual airline on Infinite Flight.
 
 ## Stack
 
-- Next.js 15 (App Router) and React 19, deployed on Vercel
+- Next.js 16 (App Router) and React 19, deployed on Vercel
 - PostgreSQL through Sequelize (models in `src/lib/models/index.ts`)
 - shadcn/ui (Radix) and Tailwind CSS 3, with an English/Chinese UI
   (`src/lib/i18n.tsx`)
@@ -20,7 +20,7 @@ virtual airline on Infinite Flight.
 
 ## Getting started
 
-You need Node.js 20 or newer and pnpm.
+You need Node.js 20.9 or newer and pnpm.
 
 ```bash
 pnpm install

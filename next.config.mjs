@@ -4,6 +4,10 @@ import { securityHeaders } from "./src/lib/http-security.mjs";
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   outputFileTracingRoot: fileURLToPath(new URL(".", import.meta.url)),
+  // Load Sequelize with Node's require instead of bundling it. It references the
+  // optional pg-hstore package, which is not installed and which Turbopack
+  // treats as a build error.
+  serverExternalPackages: ["sequelize"],
   async headers() {
     return [
       {

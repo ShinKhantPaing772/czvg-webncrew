@@ -4,7 +4,7 @@ import {
   isCrewLoginDisabled,
 } from "@/lib/login-maintenance";
 
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   if (!isCrewLoginDisabled()) return NextResponse.next();
 
   const { pathname } = request.nextUrl;

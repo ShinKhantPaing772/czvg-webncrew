@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@hookform/resolvers": "^5.9.2",
-    "@next/env": "~15.5.29",
+    "@next/env": "~16.5.3",
     "@radix-ui/react-accordion": "^1.2.3",
     "@radix-ui/react-alert-dialog": "^1.1.6",
     "@radix-ui/react-aspect-ratio": "^1.1.2",
@@ -53,12 +53,12 @@
     "input-otp": "1.4.1",
     "jsonwebtoken": "^9.0.2",
     "lucide-react": "^0.454.0",
-    "next": "~15.5.29",
+    "next": "~16.5.3",
     "next-themes": "^0.4.6",
     "pg": "^8.23.1",
-    "react": "~19.1.10",
+    "react": "~19.3.1",
     "react-day-picker": "^8.10.2",
-    "react-dom": "~19.1.10",
+    "react-dom": "~19.3.1",
     "react-hook-form": "^7.55.0",
     "react-resizable-panels": "^2.1.7",
     "recharts": "2.15.0",
@@ -69,17 +69,16 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@eslint/eslintrc": "^3.3.7",
     "@types/bcryptjs": "^2.4.6",
     "@types/jsonwebtoken": "^9.0.9",
     "@types/node": "^20.17.24",
     "@types/pg": "^8.23.1",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/uuid": "^10.0.0",
     "autoprefixer": "^10.4.21",
     "eslint": "^9.39.5",
-    "eslint-config-next": "15.5.29",
+    "eslint-config-next": "16.5.3",
     "jsdom": "^26.1.0",
     "mini-css-extract-plugin": "^2.9.2",
     "postcss": "^8.5.32",
@@ -91,8 +90,7 @@
     "overrides": {
       "postcss": "^8.5.32",
       "uuid": "11.1.1",
-      "recharts>react-is": "19.1.10",
-      "@typescript-eslint/typescript-estree>minimatch": "^11.0.1"
+      "recharts>react-is": "19.3.1"
     },
     "patchedDependencies": {
       "picomatch@2.3.2": "patches/picomatch@2.3.2.patch",
