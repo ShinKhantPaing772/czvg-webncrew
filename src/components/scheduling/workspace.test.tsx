@@ -220,6 +220,25 @@ describe("pilot scheduling visibility", () => {
     expect(document.body.textContent).not.toContain("FLIGHT-REJECTED");
     expect(document.body.textContent).not.toContain("FLIGHT-CANCELLED");
   });
+  it("lets an admin retire and restore a live aircraft from the fleet cards", async () => {
+    data = { ...data, catalog: [{ id: 10, name: "Airbus A320", liveryname: null }] };
+    await render(true);
+    const fleetTab = Array.from(document.querySelectorAll('[role="tab"]')).find(item => item.textContent === "Live fleet") as HTMLButtonElement;
+    await act(async () => { fleetTab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })); fleetTab.click(); });
+    expect(button("Add aircraft")).toBeDefined();
+    await act(async () => button("Retire").click());
+    const retireDialog = document.querySelector('[role="dialog"]')!;
+    expect(retireDialog.textContent).toContain("Retire this aircraft?");
+    await act(async () => Array.from(retireDialog.querySelectorAll("button")).find(item => item.textContent?.trim() === "Retire")!.click());
+    expect(mocks.mutate).toHaveBeenCalledWith({ action: "edit_aircraft", live_aircraft_id: 1, active: false });
+    data = { ...data, aircraft: data.aircraft.map(tail => ({ ...tail, active: false })) };
+    await render(true);
+    await act(async () => { fleetTab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })); fleetTab.click(); });
+    await act(async () => button("Return to service").click());
+    const restoreDialog = document.querySelector('[role="dialog"]')!;
+    await act(async () => Array.from(restoreDialog.querySelectorAll("button")).find(item => item.textContent?.trim() === "Return to service")!.click());
+    expect(mocks.mutate).toHaveBeenCalledWith({ action: "edit_aircraft", live_aircraft_id: 1, active: true });
+  });
   it("preserves rejected/cancelled flights and status options for admin review", async () => {
     await render(true); await filter("history");
     expect(document.body.textContent).toContain("FLIGHT-COMPLETED");

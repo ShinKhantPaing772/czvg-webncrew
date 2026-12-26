@@ -659,6 +659,37 @@ describe("persistent aircraft chain repair", () => {
     expect(rows.LiveFlight[0].status).toBe("needs_review");
     expect(rows.LiveAircraft[0].current_airport).toBe("KBOS");
   });
+
+  it("retires a live aircraft without requiring catalog or airport changes", async () => {
+    rows.Aircraft[0].status = 0;
+    flight();
+    await changeAircraft(administrator, { action: "edit_aircraft", live_aircraft_id: 1, active: false });
+    expect(rows.LiveAircraft[0].active).toBe(false);
+    expect(rows.LiveFlight[0]).toMatchObject({ status: "needs_review", review_reason: "Aircraft deactivated" });
+    const snapshot = await schedulingSnapshot(administrator);
+    expect(snapshot.aircraft.find(row => row.id === 1)?.active).toBe(false);
+    expect((await schedulingSnapshot(captain)).aircraft.some(row => row.id === 1)).toBe(false);
+  });
+
+  it("lets an administrator save an unchanged retired tail after its catalog type is deactivated", async () => {
+    rows.Aircraft[0].status = 0;
+    rows.LiveAircraft[0].active = false;
+    await changeAircraft(administrator, { action: "edit_aircraft", live_aircraft_id: 1, registration: "C-LIVE", aircraft_id: 1, current_airport: "CYYZ", active: false });
+    expect(rows.LiveAircraft[0]).toMatchObject({ registration: "C-LIVE", aircraft_id: 1, current_airport: "CYYZ", active: false });
+  });
+
+  it("returns a retired aircraft to service", async () => {
+    rows.LiveAircraft[0].active = false;
+    await changeAircraft(administrator, { action: "edit_aircraft", live_aircraft_id: 1, active: true });
+    expect(rows.LiveAircraft[0].active).toBe(true);
+    expect((await schedulingSnapshot(captain)).aircraft.some(row => row.id === 1)).toBe(true);
+  });
+
+  it("blocks retirement while a flight is in progress", async () => {
+    flight({ status: "in_progress" });
+    await expect(changeAircraft(administrator, { action: "edit_aircraft", live_aircraft_id: 1, active: false })).rejects.toThrow("Finish the in-progress flight before changing this aircraft");
+    expect(rows.LiveAircraft[0].active).toBe(true);
+  });
 });
 
 describe("start and completion policies", () => {

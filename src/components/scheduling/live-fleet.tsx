@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowRight, CalendarClock, ChevronLeft, ChevronRight, MapPin, Pencil, Plus, RefreshCw } from "lucide-react";
+import { ArrowRight, CalendarClock, ChevronLeft, ChevronRight, MapPin, Pencil, Plus, RefreshCw, RotateCcw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -13,11 +13,13 @@ import { formatUtc } from "./utils";
 
 const FLEET_PAGE_SIZE = 6;
 
-export function LiveFleet({ aircraft, admin, onAdd, onEdit, onRequest, onSchedules, title = "Persistent live aircraft", description }: {
+export function LiveFleet({ aircraft, admin, onAdd, onEdit, onRetire, onReactivate, onRequest, onSchedules, title = "Persistent live aircraft", description }: {
   aircraft: LiveAircraft[];
   admin: boolean;
   onAdd: () => void;
   onEdit: (aircraft: LiveAircraft) => void;
+  onRetire?: (aircraft: LiveAircraft) => void;
+  onReactivate?: (aircraft: LiveAircraft) => void;
   onRequest: (aircraft: LiveAircraft) => void;
   onSchedules: (aircraft: LiveAircraft) => void;
   title?: string;
@@ -43,7 +45,7 @@ export function LiveFleet({ aircraft, admin, onAdd, onEdit, onRequest, onSchedul
       const hasProjected = Boolean(tail.projected_airport && tail.projected_airport !== tail.current_airport && ((tail.approved_schedule_count ?? 0) > 0 || (tail.in_progress_count ?? 0) > 0));
       const queuedLegs = (tail.approved_schedule_count ?? 0) + (tail.in_progress_count ?? 0);
       return <Card key={tail.id} className="h-full"><CardContent className="flex h-full flex-col gap-3 rounded-[6px] bg-[var(--v2-background-bg-layer-01,#fafafa)] p-4">
-        <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-lg font-semibold">{tail.registration}</h3><p className="truncate text-sm text-muted-foreground">{tail.name}{tail.liveryname ? ` · ${tail.liveryname}` : ""}</p></div><Badge variant={tail.active ? "secondary" : "outline"} className="shrink-0">{tail.active ? t("Active", "运营中") : t("Inactive", "已停用")}</Badge></div>
+        <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-lg font-semibold">{tail.registration}</h3><p className="truncate text-sm text-muted-foreground">{tail.name}{tail.liveryname ? ` · ${tail.liveryname}` : ""}</p></div><Badge variant={tail.active ? "secondary" : "outline"} className="shrink-0">{tail.active ? t("Active", "运营中") : t("Retired", "已退役")}</Badge></div>
         <div className="space-y-1.5 text-sm">
           <p className="flex items-center gap-2"><MapPin className="h-4 w-4 shrink-0 text-muted-foreground" />{t("Confirmed airport", "当前停场")} <span className="ml-auto font-mono font-semibold">{tail.current_airport || t("Unknown", "未知")}</span></p>
           {hasProjected && <p className="flex items-center gap-2"><ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" />{t("After approved flights", "航段终点")} <span className="ml-auto font-mono font-medium">{tail.projected_airport}</span></p>}
@@ -53,7 +55,7 @@ export function LiveFleet({ aircraft, admin, onAdd, onEdit, onRequest, onSchedul
           {admin ? (tail.if_aircraft_id ? t("Linked to Infinite Flight", "已关联 IF") : t("Manual scheduling", "本地排班")) + " · " : ""}
           {queuedLegs > 0 ? t(`${queuedLegs} active/approved`, `${queuedLegs} 个排队/在飞航段`) : t("No scheduled flights", "暂无排队航段 · 可直接申请")}
         </p>
-        <div className="mt-auto flex flex-wrap items-center gap-2 pt-1"><Button size="sm" variant="outline" onClick={() => onSchedules(tail)}><CalendarClock className="mr-2 h-3 w-3" />{t("View schedules", "查看排班")}</Button>{admin ? <Button size="sm" variant="outline" onClick={() => onEdit(tail)}><Pencil className="mr-2 h-3 w-3" />{t("Edit", "编辑")}</Button> : <Button size="sm" disabled={!tail.active} onClick={() => onRequest(tail)}>{t("Request flight", "申请执飞")}</Button>}</div>
+        <div className="mt-auto flex flex-wrap items-center gap-2 pt-1"><Button size="sm" variant="outline" onClick={() => onSchedules(tail)}><CalendarClock className="mr-2 h-3 w-3" />{t("View schedules", "查看排班")}</Button>{admin ? <><Button size="sm" variant="outline" onClick={() => onEdit(tail)}><Pencil className="mr-2 h-3 w-3" />{t("Edit", "编辑")}</Button>{tail.active ? onRetire && <Button size="sm" variant="outline" onClick={() => onRetire(tail)}>{t("Retire", "退役")}</Button> : onReactivate && <Button size="sm" variant="outline" onClick={() => onReactivate(tail)}><RotateCcw className="mr-2 h-3 w-3" />{t("Return to service", "恢复运营")}</Button>}</> : <Button size="sm" disabled={!tail.active} onClick={() => onRequest(tail)}>{t("Request flight", "申请执飞")}</Button>}</div>
       </CardContent></Card>;
     })}</div>}
     {pageCount > 1 && <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">Aircraft {(page - 1) * FLEET_PAGE_SIZE + 1}–{Math.min(page * FLEET_PAGE_SIZE, aircraft.length)} of {aircraft.length}</p><div className="flex gap-2"><Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setSelectedPage(page - 1)}><ChevronLeft className="mr-1 h-4 w-4" />Previous</Button><Button variant="outline" size="sm" disabled={page >= pageCount} onClick={() => setSelectedPage(page + 1)}>Next<ChevronRight className="ml-1 h-4 w-4" /></Button></div></div>}

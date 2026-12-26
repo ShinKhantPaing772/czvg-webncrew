@@ -17,7 +17,8 @@ beforeEach(() => {
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.resetAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
-async function render(admin = true, tails = [aircraft]) { await act(async () => root.render(<LiveFleet aircraft={tails} admin={admin} onAdd={add} onEdit={edit} onRequest={request} onSchedules={schedules} />)); }
+const retire = vi.fn(), reactivate = vi.fn();
+async function render(admin = true, tails = [aircraft]) { await act(async () => root.render(<LiveFleet aircraft={tails} admin={admin} onAdd={add} onEdit={edit} onRetire={retire} onReactivate={reactivate} onRequest={request} onSchedules={schedules} />)); }
 function button(label: string) { return Array.from(container.querySelectorAll("button")).find(item => item.textContent?.trim() === label)!; }
 async function refresh() { await act(async () => button("Refresh IF locations").click()); }
 describe("admin-requested fleet positions", () => {
@@ -35,8 +36,16 @@ describe("admin-requested fleet positions", () => {
   });
   it("keeps manual aircraft and admin actions usable", async () => {
     await render(true, [{ ...aircraft, if_aircraft_id: null }]); expect(mocks.fetch).not.toHaveBeenCalled(); expect(button("Refresh IF locations")).toBeUndefined();
-    await act(async () => { button("Edit").click(); button("Add aircraft").click(); button("View schedules").click(); });
-    expect(edit).toHaveBeenCalled(); expect(add).toHaveBeenCalledOnce(); expect(schedules).toHaveBeenCalled();
+    await act(async () => { button("Edit").click(); button("Add aircraft").click(); button("View schedules").click(); button("Retire").click(); });
+    expect(edit).toHaveBeenCalled(); expect(add).toHaveBeenCalledOnce(); expect(schedules).toHaveBeenCalled(); expect(retire).toHaveBeenCalledWith(expect.objectContaining({ id: 12 }));
+  });
+  it("lets admins retire or restore a tail and hides those actions from pilots", async () => {
+    await render(true, [{ ...aircraft, active: false }]);
+    expect(button("Retire")).toBeUndefined(); expect(container.textContent).toContain("Retired");
+    await act(async () => button("Return to service").click());
+    expect(reactivate).toHaveBeenCalledWith(expect.objectContaining({ id: 12, active: false }));
+    await render(false);
+    expect(button("Retire")).toBeUndefined(); expect(button("Return to service")).toBeUndefined();
   });
   it("keeps old positions visible with a warning after sixty seconds, without polling", async () => {
     vi.useFakeTimers(); await render(); await refresh();

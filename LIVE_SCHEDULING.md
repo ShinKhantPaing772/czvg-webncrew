@@ -24,6 +24,11 @@ unchanged.
    Fleet**. Choose an existing type/livery, unique registration, and its actual
    current ICAO airport. An unknown initial airport may be left empty: the pilot
    enters a departure, and first admin approval confirms that initial location.
+   Retire a tail from the same Live Fleet cards, or by clearing **Available for
+   scheduling** in the editor. Retired aircraft stay visible to admins, leave
+   the pilot fleet, and keep their history. Finish any in-progress flight before
+   retiring. Return a retired tail to service from its card when it should fly
+   again.
 
 The PostgreSQL baseline already supports nullable planned times, explicit
 per-aircraft queue positions and the validated flight-type dropdown. Preserve
