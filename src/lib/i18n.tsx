@@ -891,6 +891,19 @@ export const EN_TO_ZH_PHRASES: Record<string, string> = {
     "飞机确认停场位置将在航班完航落地或签派员修正后更新。点击“刷新 IF 位置”可查询服务器实时位置。",
   "Refresh IF locations": "刷新 IF 实时位置",
   "Add aircraft": "新增运力飞机",
+  Retire: "退役",
+  Retired: "已退役",
+  "Return to service": "恢复运营",
+  "Retire this aircraft?": "确认退役该飞机？",
+  "Return this aircraft to service?": "确认将该飞机恢复运营？",
+  "The aircraft leaves the live hangar. Approved flights on this tail are flagged for review, and flight history is kept.":
+    "该飞机将退出实时机库。其已批准航段会标记为需复核，历史记录予以保留。",
+  "Pilots can request flights on this aircraft again from its confirmed airport.":
+    "飞行员可再次从该机确认停场机场申请执飞。",
+  "Aircraft retired from the live fleet.": "飞机已从实时机队退役。",
+  "Aircraft returned to service.": "飞机已恢复运营。",
+  "Retire an aircraft by clearing availability. Location corrections can require later flights to be reviewed.":
+    "取消开放排班即可退役该飞机。修正停场机场后，后续航段可能需要复核。",
   "No live aircraft yet": "暂无实时运力飞机",
   "Add an aircraft with its registration, type, and last known airport.":
     "请添加一架带有机身注册号、机型涂装及当前停场机场的实时运力飞机。",

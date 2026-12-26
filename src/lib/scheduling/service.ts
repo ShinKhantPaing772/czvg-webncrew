@@ -390,14 +390,21 @@ export async function changeAircraft(actor: SchedulingActor, body: Body) {
     }
     if (adding || has(body, "aircraft_id")) {
       const aircraftId = validId(body.aircraft_id, "Aircraft type");
-      const catalog = await models.Aircraft.findOne({ where: { id: aircraftId, status: 1 }, transaction });
-      if (!catalog) throw new SchedulingError("Select an active aircraft type");
+      // Keep retirement and other in-place edits available after a catalog type is later deactivated.
+      if (adding || aircraftId !== aircraft?.aircraft_id) {
+        const catalog = await models.Aircraft.findOne({ where: { id: aircraftId, status: 1 }, transaction });
+        if (!catalog) throw new SchedulingError("Select an active aircraft type");
+      }
       payload.aircraft_id = aircraftId;
     }
     if (adding || has(body, "current_airport")) {
-      payload.current_airport = airport(body.current_airport, true);
-      payload.location_updated_by = actor.id;
-      payload.location_updated_at = new Date();
+      const nextAirport = airport(body.current_airport, true);
+      const currentAirport = typeof aircraft?.current_airport === "string" ? aircraft.current_airport.trim().toUpperCase() || null : aircraft?.current_airport ?? null;
+      if (adding || nextAirport !== currentAirport) {
+        payload.current_airport = nextAirport;
+        payload.location_updated_by = actor.id;
+        payload.location_updated_at = new Date();
+      }
     }
     if (has(body, "active")) {
       if (typeof body.active !== "boolean") throw new SchedulingError("Active must be true or false");
