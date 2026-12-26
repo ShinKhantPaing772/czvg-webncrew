@@ -189,6 +189,17 @@ export default function RoutesPage() {
     }
   };
 
+  const readImportResponse = async (response: Response) => {
+    const text = await response.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error(
+        `Server returned HTTP ${response.status}: ${text.slice(0, 200) || response.statusText}`,
+      );
+    }
+  };
+
   const handleBulkImport = async (file: File) => {
     try {
       setImportLoading(true);
@@ -203,7 +214,7 @@ export default function RoutesPage() {
         }),
       });
 
-      const data = await response.json();
+      const data = await readImportResponse(response);
 
       if (!response.ok || !data.success) {
         setImportResult({
@@ -264,7 +275,7 @@ export default function RoutesPage() {
         }),
       });
 
-      const data = await response.json();
+      const data = await readImportResponse(response);
       setImportResult(data);
       setImportStep("result");
 
