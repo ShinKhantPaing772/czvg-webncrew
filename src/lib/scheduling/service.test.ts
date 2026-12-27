@@ -450,6 +450,13 @@ describe("crew eligibility and capacity", () => {
     expect(rows.LiveFlight[1]).toMatchObject({ status: "approved", queue_order: 2, departure: "KJFK" });
   });
 
+  it("lets an approved crew member take leave from an in-progress flight", async () => {
+    flight({ status: "in_progress" }); member(2, "approved");
+    await changeFlight({ id: 2, admin: false }, { flight_id: 1, action: "withdraw_join" });
+    expect(rows.LiveFlightMember[0].status).toBe("withdrawn");
+    expect(rows.LiveFlight[0].status).toBe("in_progress");
+  });
+
   it("admits at most two additional approved crew while pending requests consume no seats", async () => {
     flight(); member(2, "approved"); member(3); member(4);
     await changeFlight(captain, { flight_id: 1, action: "approve_join", member_id: 2 });

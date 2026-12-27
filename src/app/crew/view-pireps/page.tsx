@@ -9,6 +9,7 @@ import {
   AlertCircle,
   Loader2,
   Plus,
+  Pencil,
 } from "lucide-react";
 import { CrewHeader } from "@/components/crew-header";
 import { AirlineLogo } from "@/components/airline-logo";
@@ -148,13 +149,23 @@ export default function ViewPireps() {
     null,
   );
   const [showSubmittedNotice, setShowSubmittedNotice] = useState(false);
+  const [showUpdatedNotice, setShowUpdatedNotice] = useState(false);
 
   const [searchTerm, setSearchTerm] = useState("");
 
   useEffect(() => {
-    if (searchParams.get("submitted") !== "1") return;
-    setShowSubmittedNotice(true);
-    router.replace("/crew/view-pireps", { scroll: false });
+    if (searchParams.get("submitted") === "1") {
+      setShowSubmittedNotice(true);
+      router.replace("/crew/view-pireps", { scroll: false });
+      return;
+    }
+    if (searchParams.get("updated") !== "1") return;
+    setShowUpdatedNotice(true);
+    const pirepId = searchParams.get("pirepId");
+    router.replace(
+      pirepId ? `/crew/view-pireps?pirepId=${pirepId}` : "/crew/view-pireps",
+      { scroll: false },
+    );
   }, [router, searchParams]);
 
   useEffect(() => {
@@ -358,6 +369,36 @@ export default function ViewPireps() {
           }
         />
 
+        {showUpdatedNotice ? (
+          <div
+            role="status"
+            className="flex items-start gap-2.5 rounded-[14px] bg-[var(--v2-state-bg-success,#e3fae1)] px-4 py-3 text-[13px] text-[var(--v2-state-fg-success,#196b2b)]"
+          >
+            <CheckCircle2
+              className="mt-0.5 size-4 shrink-0"
+              strokeWidth={1.5}
+            />
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="font-medium">
+                {t("PIREP updated", "飞行报告已更新")}
+              </p>
+              <p className="text-[12px] opacity-90">
+                {t(
+                  "Staff will review the latest version. You can keep editing until it is approved or rejected.",
+                  "签派将按最新内容审核。在批准或驳回前仍可继续修改。",
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="shrink-0 text-[12px] underline-offset-2 hover:underline"
+              onClick={() => setShowUpdatedNotice(false)}
+            >
+              {t("Dismiss", "知道了")}
+            </button>
+          </div>
+        ) : null}
+
         {showSubmittedNotice ? (
           <div
             role="status"
@@ -536,6 +577,17 @@ export default function ViewPireps() {
                   {selectedPirep.arrival}
                 </DialogDescription>
               </DialogHeader>
+
+              {selectedPirep.status === 0 ? (
+                <div className="flex justify-end">
+                  <Button asChild variant="outline" size="sm">
+                    <Link href={`/crew/file-pirep?pirepId=${selectedPirep.id}`}>
+                      <Pencil className="mr-2 h-4 w-4" />
+                      {t("Edit PIREP", "修改飞行报告")}
+                    </Link>
+                  </Button>
+                </div>
+              ) : null}
 
               <CrewSector
                 departure={selectedPirep.departure}
