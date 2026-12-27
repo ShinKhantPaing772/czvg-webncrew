@@ -149,6 +149,9 @@ export default function FilePirep() {
     null,
   );
   const searchParams = useSearchParams();
+  const editingPirepId = searchParams.get("pirepId");
+  const [isLoadingEdit, setIsLoadingEdit] = useState(Boolean(editingPirepId));
+  const [editLoadError, setEditLoadError] = useState<string | null>(null);
 
   const initialValues = {
     flightnum: searchParams.get("flightnum") || "",
@@ -217,6 +220,81 @@ export default function FilePirep() {
     defaultValues: initialValues,
   });
 
+  useEffect(() => {
+    if (!editingPirepId || !user?.id || isLoadingAircraft) return;
+    const pilotId = user.id;
+    let cancelled = false;
+
+    async function loadPendingPirep() {
+      setIsLoadingEdit(true);
+      setEditLoadError(null);
+      try {
+        const response = await authFetch(
+          `/api/pilots/${pilotId}/pireps?pirepId=${editingPirepId}`,
+        );
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error || "Failed to load PIREP");
+        }
+        const pirep = data.pirep;
+        if (Number(pirep.status) !== 0) {
+          throw new Error("This PIREP can only be edited before review");
+        }
+        if (cancelled) return;
+
+        const currentAircraftId = String(pirep.aircraftid || "");
+        if (currentAircraftId && pirep.Aircraft) {
+          const retained = {
+            id: currentAircraftId,
+            name: pirep.Aircraft.name,
+            liveryname: pirep.Aircraft.liveryname ?? null,
+            ifaircraftid: null,
+            ifliveryid: null,
+            notes: null,
+            rankreq: null,
+            awardreq: null,
+          };
+          setOriginalAircraftData((current) =>
+            current.some((item) => item.id === currentAircraftId)
+              ? current
+              : [...current, retained],
+          );
+          setFilteredAircraftData((current) =>
+            current.some((item) => item.id === currentAircraftId)
+              ? current
+              : [...current, retained],
+          );
+        }
+
+        form.reset({
+          flightnum: pirep.flightnum || "",
+          departure: pirep.departure || "",
+          arrival: pirep.arrival || "",
+          flightTime: pirep.originalFlightTime || pirep.flighttime || "",
+          date: pirep.date || format(new Date(), "yyyy-MM-dd"),
+          aircraftId: currentAircraftId,
+          fuelUsed: String(pirep.fuelused ?? ""),
+          multi: pirep.multiplierCode || "",
+          notes: pirep.editNotes || "",
+        });
+      } catch (error) {
+        if (!cancelled) {
+          const message =
+            error instanceof Error ? error.message : "Failed to load PIREP";
+          setEditLoadError(message);
+          setSubmitMessage(message);
+        }
+      } finally {
+        if (!cancelled) setIsLoadingEdit(false);
+      }
+    }
+
+    void loadPendingPirep();
+    return () => {
+      cancelled = true;
+    };
+  }, [editingPirepId, form, isLoadingAircraft, user?.id]);
+
   const watchedValues = form.watch();
   const sectorReady =
     Boolean(watchedValues.departure) && Boolean(watchedValues.arrival);
@@ -227,7 +305,7 @@ export default function FilePirep() {
   const arrivalCity = airportCity(watchedValues.arrival);
 
   useEffect(() => {
-    if (isLoadingAircraft) return;
+    if (isLoadingAircraft || isLoadingEdit) return;
     const selectedId = form.getValues("aircraftId");
     if (
       selectedId &&
@@ -235,7 +313,7 @@ export default function FilePirep() {
     ) {
       form.setValue("aircraftId", "", { shouldValidate: false });
     }
-  }, [form, isLoadingAircraft, originalAircraftData]);
+  }, [form, isLoadingAircraft, isLoadingEdit, originalAircraftData]);
 
   async function onSubmit(data: FormValues) {
     setIsLoading(true);
@@ -249,12 +327,13 @@ export default function FilePirep() {
 
     try {
       const response = await authFetch("/api/pireps", {
-        method: "POST",
+        method: editingPirepId ? "PUT" : "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           ...data,
+          ...(editingPirepId ? { id: Number(editingPirepId) } : {}),
           pilotid: user?.id,
           pilotname: user?.name,
           pilotcallsign: user?.callsign,
@@ -262,7 +341,10 @@ export default function FilePirep() {
       });
       if (!response.ok) {
         const responseData = await response.json().catch(() => null);
-        throw new Error(responseData?.error || "Failed to submit PIREP");
+        throw new Error(
+          responseData?.error ||
+            (editingPirepId ? "Failed to update PIREP" : "Failed to submit PIREP"),
+        );
       }
 
       try {
@@ -272,11 +354,19 @@ export default function FilePirep() {
       }
 
       form.reset();
-      router.push("/crew/view-pireps?submitted=1");
+      router.push(
+        editingPirepId
+          ? `/crew/view-pireps?pirepId=${editingPirepId}&updated=1`
+          : "/crew/view-pireps?submitted=1",
+      );
     } catch (error) {
       console.error(error);
       setSubmitMessage(
-        error instanceof Error ? error.message : "Failed to submit PIREP",
+        error instanceof Error
+          ? error.message
+          : editingPirepId
+            ? "Failed to update PIREP"
+            : "Failed to submit PIREP",
       );
     } finally {
       setIsLoading(false);
@@ -400,7 +490,7 @@ export default function FilePirep() {
     <CrewHeader>
       <div className="space-y-6 pb-24 md:pb-6">
         <CrewPageHeader
-          title="File PIREP"
+          title={editingPirepId ? t("Edit PIREP", "修改飞行报告") : "File PIREP"}
           meta={
             <CrewMeta
               items={[
@@ -537,6 +627,17 @@ export default function FilePirep() {
                 ) : null}
               </div>
             </div>
+          </div>
+        ) : null}
+
+        {editingPirepId && !editLoadError ? (
+          <div className="rounded-[12px] bg-[var(--v2-background-bg-layer-01,#f7f8fa)] px-4 py-3 text-[13px] text-[var(--v2-text-text-muted,#525252)]">
+            {isLoadingEdit
+              ? t("Loading this pending PIREP…", "正在加载待审核飞行报告…")
+              : t(
+                  "You can still change this PIREP until staff review it.",
+                  "审核完成前仍可修改这份飞行报告。",
+                )}
           </div>
         ) : null}
 
@@ -839,19 +940,27 @@ export default function FilePirep() {
                   "审核通常约需 48 小时。期间可照常飞行并继续提交飞行报告，无需等待。",
                 )}
               </p>
-              <Button type="submit" disabled={isLoading} className="shrink-0">
+              <Button
+                type="submit"
+                disabled={isLoading || isLoadingEdit || Boolean(editLoadError)}
+                className="shrink-0"
+              >
                 {isLoading ? (
                   <>
                     <Loader2
                       className="size-3.5 animate-spin"
                       strokeWidth={1.5}
                     />
-                    {t("Submitting", "提交中")}
+                    {editingPirepId
+                      ? t("Saving", "保存中")
+                      : t("Submitting", "提交中")}
                   </>
                 ) : (
                   <>
                     <PlaneIcon className="size-3.5" strokeWidth={1.5} />
-                    {t("Submit PIREP", "提交飞行报告")}
+                    {editingPirepId
+                      ? t("Save PIREP", "保存修改")
+                      : t("Submit PIREP", "提交飞行报告")}
                   </>
                 )}
               </Button>

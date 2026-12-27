@@ -303,6 +303,15 @@ export const EN_TO_ZH_PHRASES: Record<string, string> = {
   Dashboard: "飞行员工作台",
   "File PIREP": "申报飞行报告",
   "Submit PIREP": "提交飞行报告",
+  "Edit PIREP": "修改飞行报告",
+  "Save PIREP": "保存修改",
+  Saving: "保存中",
+  "PIREP updated": "飞行报告已更新",
+  "You can still change this PIREP until staff review it.":
+    "审核完成前仍可修改这份飞行报告。",
+  "Staff will review the latest version. You can keep editing until it is approved or rejected.":
+    "签派将按最新内容审核。在批准或驳回前仍可继续修改。",
+  "Loading this pending PIREP…": "正在加载待审核飞行报告…",
   "Submitting...": "正在提交...",
   PIREPs: "飞行报告",
   "Find Routes": "航线查询",
@@ -986,6 +995,10 @@ export const EN_TO_ZH_PHRASES: Record<string, string> = {
   Approve: "批准",
   Reject: "驳回",
   "Withdraw crew request": "撤回加入机组申请",
+  "Request leave": "请假",
+  "Request leave from this crew?": "确认向本机组请假？",
+  "Your crew seat will be released so the captain can fill it. You can request to join again later if a seat is still open.":
+    "请假后将空出机组席位，机长可再安排其他人。若仍有空位，之后可以再次申请加入。",
   "Crew is full": "机组席位已满",
   "Request to join crew": "申请加入联合机组",
   "Publish this approved schedule and its crew to Infinite Flight. Earlier legs must be published first.":

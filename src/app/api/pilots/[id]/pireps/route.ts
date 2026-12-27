@@ -10,6 +10,7 @@ import {
 import { formatFlightTime } from "@/lib/utils/time";
 import { hasPermission, requireCrewAuth } from "@/lib/server-auth";
 import { transferTimeSeconds } from "@/lib/pilot-flight-time";
+import { pirepEditFields } from "@/lib/pirep-edit";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -87,10 +88,26 @@ export async function GET(
         return NextResponse.json({ error: "PIREP not found" }, { status: 404 });
       }
 
+      const serialized = pirep.get() as Record<string, unknown> & {
+        flighttime?: number;
+        multi?: string;
+        pilotid?: number;
+        Comments?: Array<{ userid: number; content: string }>;
+      };
+      const editFields = String(auth.user.id) === String(pilotId)
+        ? await pirepEditFields({
+            flighttime: Number(serialized.flighttime || 0),
+            multi: serialized.multi,
+            comments: serialized.Comments,
+            pilotId,
+          })
+        : {};
+
       return NextResponse.json({
         pirep: {
-          ...pirep.get(),
+          ...serialized,
           flighttime: formatFlightTime(pirep.flighttime || 0),
+          ...editFields,
         },
       });
     }
