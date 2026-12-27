@@ -75,7 +75,10 @@ function upstreamHttpStatus(status: number) {
 export async function requestInfiniteFlight<T>(
   options: RequestOptions<T>,
 ): Promise<InfiniteFlightResult<T>> {
-  const existingRequest = pendingRequests.get(options.cacheKey);
+  const pendingKey = options.forceRefresh
+    ? null
+    : options.cacheKey;
+  const existingRequest = pendingKey ? pendingRequests.get(pendingKey) : undefined;
   if (existingRequest) {
     return existingRequest as Promise<InfiniteFlightResult<T>>;
   }
@@ -179,14 +182,18 @@ export async function requestInfiniteFlight<T>(
     return { data, cacheStatus: "MISS" };
   })();
 
-  pendingRequests.set(
-    options.cacheKey,
-    request as Promise<InfiniteFlightResult<unknown>>,
-  );
+  if (pendingKey) {
+    pendingRequests.set(
+      pendingKey,
+      request as Promise<InfiniteFlightResult<unknown>>,
+    );
+  }
 
   try {
     return await request;
   } finally {
-    pendingRequests.delete(options.cacheKey);
+    if (pendingKey) {
+      pendingRequests.delete(pendingKey);
+    }
   }
 }

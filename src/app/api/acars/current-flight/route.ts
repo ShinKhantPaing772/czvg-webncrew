@@ -13,6 +13,7 @@ import {
   extractFlightTime,
   getNestedString,
   getString,
+  mergeFlightRecords,
   parseInfiniteFlightDate,
   type UnknownRecord,
 } from "@/lib/acars/infinite-flight-data";
@@ -28,6 +29,11 @@ import { hasPermission, requireCrewAuth } from "@/lib/server-auth";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, max-age=0, must-revalidate",
+  Pragma: "no-cache",
+};
+
 function hasOfficialFlightTime(flight: UnknownRecord) {
   const totalTime = Number(
     flight.totalTime ?? flight.flightTime ?? flight.totalFlightTime,
@@ -40,6 +46,27 @@ function hasFinalizedFuel(flight: UnknownRecord) {
     flight.fuelUsedKg ?? flight.fuelUsed ?? flight.fuelBurnedKg,
   );
   return Number.isFinite(fuel) && fuel > 0;
+}
+
+function extractPositiveFuel(records: UnknownRecord[]) {
+  const keys = ["fuelUsedKg", "fuelUsed", "fuelBurnedKg", "fuelBurned"];
+  let best = 0;
+
+  for (const record of records) {
+    for (const key of keys) {
+      const value = Number(record[key]);
+      if (Number.isFinite(value) && value > best) {
+        best = value;
+      }
+    }
+  }
+
+  return best > 0 ? String(Math.round(best)) : "";
+}
+
+function isStationaryGroundSpawn(flight: UnknownRecord) {
+  const speed = Number(flight.speed);
+  return !Number.isFinite(speed) || speed < 5;
 }
 
 export async function GET(request: NextRequest) {
@@ -141,11 +168,95 @@ export async function GET(request: NextRequest) {
             forceRefresh,
           );
           if (logbookFlight) {
-            userFlight = { ...userFlight, ...logbookFlight };
+            userFlight = mergeFlightRecords(userFlight, logbookFlight);
           }
         } catch (error) {
           console.warn(
             "[ACARS] Unable to cross-check the current user flight:",
+            error,
+          );
+        }
+      }
+
+      const activeHasFlightPlanAirports = Boolean(
+        extractAirportFromFlightPlan(flightPlan, 0) ||
+          extractAirportFromFlightPlan(flightPlan, -1),
+      );
+      const activeHasUserFlightData = Boolean(
+        hasOfficialFlightTime(userFlight) ||
+          hasFinalizedFuel(userFlight) ||
+          extractAirportFromRecord(userFlight, ["originAirport"]) ||
+          extractAirportFromRecord(userFlight, ["destinationAirport"]),
+      );
+      const activeIsDisconnected = flight.isConnected === false;
+      const activeIsEmptyGroundSpawn =
+        !activeHasFlightPlanAirports &&
+        !activeHasUserFlightData &&
+        isStationaryGroundSpawn(flight);
+
+      if (activeIsDisconnected || activeIsEmptyGroundSpawn) {
+        try {
+          const recentFlight = await findRecentCompletedInfiniteFlight(
+            ifUserId,
+            forceRefresh,
+          );
+          if (recentFlight) {
+            const recentId = getString(recentFlight, ["id", "flightId"]);
+            const sameFlight =
+              Boolean(recentId) &&
+              recentId.toLowerCase() === flightId.toLowerCase();
+            const activeCreated =
+              parseInfiniteFlightDate(userFlight.created)?.getTime() ?? 0;
+            const recentCreated =
+              parseInfiniteFlightDate(recentFlight.created)?.getTime() ?? 0;
+
+            if (
+              activeIsEmptyGroundSpawn ||
+              sameFlight ||
+              recentCreated >= activeCreated
+            ) {
+              let resolvedRecent = sameFlight
+                ? mergeFlightRecords(userFlight, recentFlight)
+                : recentFlight;
+
+              if (recentId) {
+                try {
+                  const { data: detailData } =
+                    await getInfiniteFlightUserFlight(
+                      ifUserId,
+                      recentId,
+                      forceRefresh,
+                    );
+                  if (
+                    detailData?.result &&
+                    typeof detailData.result === "object"
+                  ) {
+                    resolvedRecent = mergeFlightRecords(
+                      resolvedRecent,
+                      detailData.result,
+                    );
+                  }
+                } catch (error) {
+                  console.warn(
+                    "[ACARS] Unable to fetch exact completed-flight details:",
+                    error,
+                  );
+                }
+              }
+
+              source = "recent";
+              flightId = recentId || flightId;
+              userFlight = resolvedRecent;
+              flight = resolvedRecent;
+              if (!sameFlight) {
+                sessionId = "";
+                flightPlan = {};
+              }
+            }
+          }
+        } catch (error) {
+          console.warn(
+            "[ACARS] Unable to fall back from idle/disconnected session:",
             error,
           );
         }
@@ -181,7 +292,10 @@ export async function GET(request: NextRequest) {
               forceRefresh,
             );
             if (logbookFlight) {
-              requestedFlight = { ...requestedFlight, ...logbookFlight };
+              requestedFlight = mergeFlightRecords(
+                requestedFlight,
+                logbookFlight,
+              );
             }
           } catch (error) {
             console.warn(
@@ -218,18 +332,15 @@ export async function GET(request: NextRequest) {
             error:
               "No active or recently completed Infinite Flight flight found for this pilot",
           },
-          { status: 404 },
+          { status: 404, headers: NO_STORE_HEADERS },
         );
       }
 
       flightId = getString(recentFlight, ["id", "flightId"]);
 
-      // If summary logbook entry is missing fuel or official flight time, check exact flight endpoint
-      if (
-        flightId &&
-        (!hasOfficialFlightTime(recentFlight) ||
-          !hasFinalizedFuel(recentFlight))
-      ) {
+      // Always cross-check the exact single-flight endpoint so stale logbook
+      // summaries never hide freshly finalized fuel, flight time, or airports.
+      if (flightId) {
         try {
           const { data: detailData } = await getInfiniteFlightUserFlight(
             ifUserId,
@@ -237,7 +348,7 @@ export async function GET(request: NextRequest) {
             forceRefresh,
           );
           if (detailData?.result && typeof detailData.result === "object") {
-            recentFlight = { ...recentFlight, ...detailData.result };
+            recentFlight = mergeFlightRecords(recentFlight, detailData.result);
           }
         } catch (error) {
           console.warn(
@@ -302,52 +413,46 @@ export async function GET(request: NextRequest) {
       ]) ||
       extractAirportFromRecord(userFlight, ["destinationAirport"]) ||
       extractAirportFromFlightPlan(flightPlan, -1);
-    const rawFuelUsed =
-      getString(userFlight, ["fuelUsedKg"]) ||
-      getString(flight, [
-        "fuelUsed",
-        "fuelUsedKg",
-        "fuelBurned",
-        "fuelBurnedKg",
-      ]);
-    const numFuel = Number(rawFuelUsed);
-    const fuelUsed =
-      Number.isFinite(numFuel) && numFuel > 0
-        ? String(Math.round(numFuel))
-        : "";
-    const flightTimeEstimated = !hasOfficialFlightTime(userFlight);
+    const fuelUsed = extractPositiveFuel([userFlight, flight]);
+    const combinedTimingRecord = mergeFlightRecords(flight, userFlight);
+    const flightTimeEstimated = !hasOfficialFlightTime(combinedTimingRecord);
     const flightCreatedDate =
       parseInfiniteFlightDate(userFlight.created) ??
       parseInfiniteFlightDate(flight.created);
 
-    return NextResponse.json({
-      acars: {
-        flightnum: getString(flight, [
-          "flightNumber",
-          "flightnum",
-          "flightNum",
-          "flightNo",
-          "flight",
-        ]),
-        departure,
-        arrival,
-        flightTime:
-          extractFlightTime(userFlight) || extractFlightTime(flight),
-        date: (flightCreatedDate ?? new Date()).toISOString().slice(0, 10),
-        aircraftId: aircraft ? String(aircraft.id) : "",
-        fuelUsed,
-        multi: "",
+    return NextResponse.json(
+      {
+        acars: {
+          flightnum: getString(flight, [
+            "flightNumber",
+            "flightnum",
+            "flightNum",
+            "flightNo",
+            "flight",
+          ]),
+          departure,
+          arrival,
+          flightTime:
+            extractFlightTime(combinedTimingRecord) ||
+            extractFlightTime(userFlight) ||
+            extractFlightTime(flight),
+          date: (flightCreatedDate ?? new Date()).toISOString().slice(0, 10),
+          aircraftId: aircraft ? String(aircraft.id) : "",
+          fuelUsed,
+          multi: "",
+        },
+        meta: {
+          source,
+          sessionId: sessionId || null,
+          flightId,
+          aircraftMatched: Boolean(aircraft),
+          userFlightMatched: Boolean(getString(userFlight, ["id"])),
+          flightTimeEstimated,
+          fuelPending: !fuelUsed,
+        },
       },
-      meta: {
-        source,
-        sessionId: sessionId || null,
-        flightId,
-        aircraftMatched: Boolean(aircraft),
-        userFlightMatched: Boolean(getString(userFlight, ["id"])),
-        flightTimeEstimated,
-        fuelPending: !fuelUsed,
-      },
-    });
+      { headers: NO_STORE_HEADERS },
+    );
   } catch (error) {
     console.error("[ACARS] Error:", error);
     const status = error instanceof InfiniteFlightApiError ? error.status : 500;

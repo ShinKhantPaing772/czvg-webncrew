@@ -158,10 +158,102 @@ describe("GET /api/acars/current-flight", () => {
     const data = await response.json();
     expect(data.acars.fuelUsed).toBe("21500");
     expect(data.meta.fuelPending).toBe(false);
+    expect(response.headers.get("Cache-Control")).toContain("no-store");
     expect(mocks.getInfiniteFlightUserFlight).toHaveBeenCalledWith(
       "11111111-1111-1111-1111-111111111111",
       "22222222-2222-2222-2222-222222222222",
       false,
     );
+  });
+
+  it("upgrades stale logbook summary telemetry with fresher single-flight details without clobbering existing fields", async () => {
+    const summary = {
+      id: "22222222-2222-2222-2222-222222222222",
+      originAirport: "ZGGG",
+      destinationAirport: null,
+      totalTime: 95,
+      fuelUsedKg: 9000,
+      created: "2026-10-26T14:00:00Z",
+    };
+    mocks.findRecentCompletedInfiniteFlight.mockResolvedValue(summary);
+    mocks.getInfiniteFlightUserFlight.mockResolvedValue({
+      data: {
+        errorCode: 0,
+        result: {
+          id: "22222222-2222-2222-2222-222222222222",
+          originAirport: null, // must not clobber ZGGG
+          destinationAirport: "ZSPD",
+          totalTime: 132,
+          fuelUsedKg: 14850,
+        },
+      },
+      cacheStatus: "MISS",
+    });
+
+    const request = new NextRequest(
+      "http://localhost/api/acars/current-flight?pilotId=1&refresh=true",
+    );
+    const response = await GET(request);
+    expect(response.status).toBe(200);
+
+    const data = await response.json();
+    expect(data.acars.departure).toBe("ZGGG");
+    expect(data.acars.arrival).toBe("ZSPD");
+    expect(data.acars.flightTime).toBe("02:12");
+    expect(data.acars.fuelUsed).toBe("14850");
+  });
+
+  it("falls back to recent completed flight when session entry is disconnected or an empty ground spawn", async () => {
+    mocks.findCurrentFlight.mockResolvedValue({
+      sessionId: "00000000-0000-0000-0000-000000000002",
+      flight: {
+        flightId: "33333333-3333-3333-3333-333333333333",
+        userId: "11111111-1111-1111-1111-111111111111",
+        speed: 0,
+        isConnected: true,
+      },
+    });
+    mocks.findRecentCompletedInfiniteFlight.mockResolvedValue({
+      id: "44444444-4444-4444-4444-444444444444",
+      originAirport: "ZGGG",
+      destinationAirport: "ZSPD",
+      totalTime: 120,
+      fuelUsedKg: 13200,
+      created: "2026-10-26T12:00:00Z",
+    });
+    mocks.getInfiniteFlightUserFlight.mockImplementation(
+      async (_userId, flightId) => {
+        if (flightId === "44444444-4444-4444-4444-444444444444") {
+          return {
+            data: {
+              errorCode: 0,
+              result: {
+                id: "44444444-4444-4444-4444-444444444444",
+                originAirport: "ZGGG",
+                destinationAirport: "ZSPD",
+                totalTime: 125,
+                fuelUsedKg: 13600,
+              },
+            },
+            cacheStatus: "MISS",
+          };
+        }
+        return { data: { errorCode: 0, result: {} }, cacheStatus: "MISS" };
+      },
+    );
+
+    const request = new NextRequest(
+      "http://localhost/api/acars/current-flight?pilotId=1&refresh=true",
+    );
+    const response = await GET(request);
+    expect(response.status).toBe(200);
+
+    const data = await response.json();
+    expect(data.meta.source).toBe("recent");
+    expect(data.meta.flightId).toBe("44444444-4444-4444-4444-444444444444");
+    expect(data.acars.departure).toBe("ZGGG");
+    expect(data.acars.arrival).toBe("ZSPD");
+    expect(data.acars.flightTime).toBe("02:05");
+    expect(data.acars.fuelUsed).toBe("13600");
   });
 });

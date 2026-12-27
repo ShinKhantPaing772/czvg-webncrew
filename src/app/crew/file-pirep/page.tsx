@@ -404,7 +404,9 @@ export default function FilePirep() {
       });
       if (explicitFlightId) params.set("flightId", explicitFlightId);
 
-      const response = await authFetch(`/api/acars/current-flight?${params}`);
+      const response = await authFetch(`/api/acars/current-flight?${params}`, {
+        cache: "no-store",
+      });
       const data: AcarsResponse = await response.json();
 
       if (!response.ok || !data.acars) {
@@ -442,8 +444,17 @@ export default function FilePirep() {
         (fieldName) => !filledFields.includes(fieldName),
       );
 
+      const previousValues = form.getValues();
+      const clearedStaleAcarsFields: Partial<FormValues> = {};
+      for (const fieldName of acarsFilledFields) {
+        if (!filledFields.includes(fieldName)) {
+          clearedStaleAcarsFields[fieldName] = "";
+        }
+      }
+
       form.reset({
-        ...form.getValues(),
+        ...previousValues,
+        ...clearedStaleAcarsFields,
         ...acarsValues,
       });
       setAcarsFilledFields(filledFields);
