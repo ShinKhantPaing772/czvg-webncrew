@@ -1,8 +1,15 @@
 import { after, NextResponse } from "next/server";
-import { col, fn, QueryTypes, where as sqlWhere } from "sequelize";
+import { QueryTypes } from "sequelize";
 import { models } from "@/lib/models";
 import sequelize from "@/lib/database";
 import { requirePermission } from "@/lib/server-auth";
+import {
+  CALLSIGN_PATTERN,
+  CallsignPoolExhaustedError,
+  findActiveCallsignOwner,
+  generateUniqueCallsign,
+  REJECTED_PILOT_STATUS,
+} from "@/lib/callsign";
 import {
   discordInviteEmail,
   examGradeEmail,
@@ -101,7 +108,6 @@ export async function PUT(request: Request) {
       application,
     } = body;
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    const callsignPattern = /^China Southern \d{3}VG$/;
 
     if (!id) {
       return NextResponse.json(
@@ -113,6 +119,22 @@ export async function PUT(request: Request) {
     const updateFields: Record<string, string | number> = {};
     let nextExamScore: number | null | undefined;
     let nextDiscordInviteUrl: string | null | undefined;
+
+    if (status !== undefined) {
+      const nextStatus = Number(status);
+      if (!Number.isInteger(nextStatus) || nextStatus < 0 || nextStatus > 3) {
+        return NextResponse.json(
+          { success: false, message: "Invalid status" },
+          { status: 400 },
+        );
+      }
+      updateFields.status = nextStatus;
+    }
+
+    const requestedStatus =
+      updateFields.status !== undefined
+        ? Number(updateFields.status)
+        : undefined;
 
     if (name !== undefined) {
       if (typeof name !== "string" || !name.trim()) {
@@ -141,47 +163,38 @@ export async function PUT(request: Request) {
       updateFields.email = nextEmail;
     }
 
+    let providedCallsign: string | undefined;
     if (callsign !== undefined) {
-      if (typeof callsign !== "string" || !callsign.trim()) {
+      if (typeof callsign !== "string") {
         return NextResponse.json(
           { success: false, message: "Assigned callsign is required" },
           { status: 400 },
         );
       }
-      const nextCallsign = callsign.trim();
-      if (!callsignPattern.test(nextCallsign)) {
+      const trimmedCallsign = callsign.trim();
+      if (requestedStatus === REJECTED_PILOT_STATUS) {
+        // Rejected accounts release their system callsign regardless of input.
+        providedCallsign = "";
+      } else if (trimmedCallsign) {
+        if (!CALLSIGN_PATTERN.test(trimmedCallsign)) {
+          return NextResponse.json(
+            {
+              success: false,
+              message: "Callsign must match China Southern ###VG",
+            },
+            { status: 400 },
+          );
+        }
+        providedCallsign = trimmedCallsign;
+      } else if (requestedStatus !== undefined) {
         return NextResponse.json(
-          {
-            success: false,
-            message: "Callsign must match China Southern ###VG",
-          },
+          { success: false, message: "Assigned callsign is required" },
           { status: 400 },
         );
+      } else {
+        // Defer empty-callsign validation until the pilot's current status is known.
+        providedCallsign = "";
       }
-      const existingPilot = await models.Pilot.findOne({
-        where: sqlWhere(fn("lower", col("callsign")), nextCallsign.toLowerCase()),
-      });
-      if (existingPilot && String(existingPilot.get("id")) !== String(id)) {
-        return NextResponse.json(
-          {
-            success: false,
-            message: "Callsign is already assigned to another user",
-          },
-          { status: 409 },
-        );
-      }
-      updateFields.callsign = nextCallsign;
-    }
-
-    if (status !== undefined) {
-      const nextStatus = Number(status);
-      if (!Number.isInteger(nextStatus) || nextStatus < 0 || nextStatus > 3) {
-        return NextResponse.json(
-          { success: false, message: "Invalid status" },
-          { status: 400 },
-        );
-      }
-      updateFields.status = nextStatus;
     }
 
     if (notes !== undefined) {
@@ -259,7 +272,8 @@ export async function PUT(request: Request) {
 
     if (
       Object.keys(updateFields).length === 0 &&
-      Object.keys(applicationUpdates).length === 0
+      Object.keys(applicationUpdates).length === 0 &&
+      providedCallsign === undefined
     ) {
       return NextResponse.json(
         { success: false, message: "No fields to update" },
@@ -276,6 +290,65 @@ export async function PUT(request: Request) {
     }
 
     const previousStatus = Number(pilot.get("status"));
+    const effectiveStatus =
+      requestedStatus !== undefined ? requestedStatus : previousStatus;
+    const currentCallsign = String(pilot.get("callsign") || "").trim();
+
+    if (effectiveStatus === REJECTED_PILOT_STATUS) {
+      if (currentCallsign !== "" || providedCallsign !== undefined) {
+        updateFields.callsign = "";
+      }
+    } else if (providedCallsign !== undefined) {
+      if (!providedCallsign) {
+        return NextResponse.json(
+          { success: false, message: "Assigned callsign is required" },
+          { status: 400 },
+        );
+      }
+      const existingPilot = await findActiveCallsignOwner(
+        models.Pilot,
+        providedCallsign,
+        id,
+      );
+      if (existingPilot) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Callsign is already assigned to another user",
+          },
+          { status: 409 },
+        );
+      }
+      updateFields.callsign = providedCallsign;
+    } else if (previousStatus === REJECTED_PILOT_STATUS) {
+      // Restoring a rejected pilot: ensure they have an unoccupied callsign.
+      const currentOccupied = currentCallsign
+        ? Boolean(
+            await findActiveCallsignOwner(models.Pilot, currentCallsign, id),
+          )
+        : false;
+      if (
+        !currentCallsign ||
+        !CALLSIGN_PATTERN.test(currentCallsign) ||
+        currentOccupied
+      ) {
+        try {
+          updateFields.callsign = await generateUniqueCallsign(models.Pilot);
+        } catch (error) {
+          if (error instanceof CallsignPoolExhaustedError) {
+            return NextResponse.json(
+              {
+                success: false,
+                message:
+                  "All system callsigns are currently assigned. Assign a free callsign manually.",
+              },
+              { status: 503 },
+            );
+          }
+          throw error;
+        }
+      }
+    }
 
     await pilot.update(updateFields);
 
@@ -390,5 +463,181 @@ export async function PUT(request: Request) {
       success: false,
       message: "Pilot Update Failed",
     });
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const auth = await requirePermission(request, "users");
+    if (!auth.ok) return auth.response;
+
+    const url = new URL(request.url);
+    let rawId: unknown = url.searchParams.get("id");
+    if (!rawId) {
+      try {
+        const body = await request.json();
+        rawId = body?.id;
+      } catch {
+        rawId = null;
+      }
+    }
+
+    const pilotId = Number(rawId);
+    if (!Number.isInteger(pilotId) || pilotId <= 0) {
+      return NextResponse.json(
+        { success: false, message: "Missing or invalid pilot id" },
+        { status: 400 },
+      );
+    }
+
+    if (Number(auth.user.id) === pilotId) {
+      return NextResponse.json(
+        { success: false, message: "You cannot delete your own account" },
+        { status: 400 },
+      );
+    }
+
+    const pilot = await models.Pilot.findByPk(pilotId);
+    if (!pilot) {
+      return NextResponse.json(
+        { success: false, message: "Pilot not found" },
+        { status: 404 },
+      );
+    }
+
+    if (Number(pilot.get("status")) !== REJECTED_PILOT_STATUS) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Only rejected accounts can be deleted",
+        },
+        { status: 400 },
+      );
+    }
+
+    const pilotEmail = String(pilot.get("email") || "").trim().toLowerCase();
+
+    const result = await sequelize.transaction(async (transaction) => {
+      const counts = await sequelize.query<{
+        pirep_count: string | number;
+        comment_count: string | number;
+        captain_flight_count: string | number;
+        member_flight_count: string | number;
+        connection_count: string | number;
+      }>(
+        `SELECT
+          (SELECT COUNT(*) FROM pireps WHERE pilotid = ?) AS pirep_count,
+          (SELECT COUNT(*) FROM pireps_comments WHERE userid = ?) AS comment_count,
+          (SELECT COUNT(*) FROM live_flights WHERE captain_id = ?) AS captain_flight_count,
+          (SELECT COUNT(*) FROM live_flight_members WHERE pilot_id = ?) AS member_flight_count,
+          (SELECT COUNT(*) FROM if_live_connections WHERE connected_by = ?) AS connection_count`,
+        {
+          replacements: [pilotId, pilotId, pilotId, pilotId, pilotId],
+          type: QueryTypes.SELECT,
+          transaction,
+        },
+      );
+
+      const row = counts[0];
+      const hasOperationalHistory =
+        Number(row?.pirep_count || 0) > 0 ||
+        Number(row?.comment_count || 0) > 0 ||
+        Number(row?.captain_flight_count || 0) > 0 ||
+        Number(row?.member_flight_count || 0) > 0 ||
+        Number(row?.connection_count || 0) > 0;
+
+      if (hasOperationalHistory) {
+        if (String(pilot.get("callsign") || "").trim() !== "") {
+          await pilot.update({ callsign: "" }, { transaction });
+        }
+        return { blocked: true as const };
+      }
+
+      // Clear nullable audit references so foreign keys do not block deletion.
+      await sequelize.query(
+        `UPDATE live_aircraft SET location_updated_by = NULL WHERE location_updated_by = ?`,
+        { replacements: [pilotId], type: QueryTypes.UPDATE, transaction },
+      );
+      await sequelize.query(
+        `UPDATE live_flights SET reviewed_by = NULL WHERE reviewed_by = ?`,
+        { replacements: [pilotId], type: QueryTypes.UPDATE, transaction },
+      );
+      await sequelize.query(
+        `UPDATE live_flight_members SET reviewed_by = NULL WHERE reviewed_by = ?`,
+        { replacements: [pilotId], type: QueryTypes.UPDATE, transaction },
+      );
+      await sequelize.query(
+        `UPDATE live_schedule_events SET actor_id = NULL WHERE actor_id = ?`,
+        { replacements: [pilotId], type: QueryTypes.UPDATE, transaction },
+      );
+
+      // Remove non-operational rows referencing this rejected applicant.
+      await sequelize.query(`DELETE FROM applications WHERE pilotid = ?`, {
+        replacements: [pilotId],
+        type: QueryTypes.DELETE,
+        transaction,
+      });
+      await sequelize.query(`DELETE FROM notifications WHERE pilotid = ?`, {
+        replacements: [pilotId],
+        type: QueryTypes.DELETE,
+        transaction,
+      });
+      await sequelize.query(`DELETE FROM permissions WHERE userid = ?`, {
+        replacements: [pilotId],
+        type: QueryTypes.DELETE,
+        transaction,
+      });
+      await sequelize.query(`DELETE FROM awards_granted WHERE pilotid = ?`, {
+        replacements: [pilotId],
+        type: QueryTypes.DELETE,
+        transaction,
+      });
+      await sequelize.query(`DELETE FROM tokens WHERE "pilotId" = ?`, {
+        replacements: [pilotId],
+        type: QueryTypes.DELETE,
+        transaction,
+      });
+
+      if (pilotEmail) {
+        await sequelize.query(
+          `DELETE FROM otps
+           WHERE lower(email) = ?
+             AND NOT EXISTS (
+               SELECT 1 FROM pilots WHERE id <> ? AND lower(email) = ?
+             )`,
+          {
+            replacements: [pilotEmail, pilotId, pilotEmail],
+            type: QueryTypes.DELETE,
+            transaction,
+          },
+        );
+      }
+
+      await pilot.destroy({ transaction });
+      return { blocked: false as const };
+    });
+
+    if (result.blocked) {
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            "This rejected account has flight or scheduling history and cannot be deleted. Its callsign has been released.",
+        },
+        { status: 409 },
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: "Rejected user deleted successfully",
+      deletedId: pilotId,
+    });
+  } catch (error) {
+    console.error("Error deleting pilot", error);
+    return NextResponse.json(
+      { success: false, message: "Failed to delete user" },
+      { status: 500 },
+    );
   }
 }
