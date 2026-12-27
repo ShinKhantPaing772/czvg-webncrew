@@ -342,7 +342,7 @@ export async function changeFlight(actor: SchedulingActor, body: Body) {
       await aircraft.update({ current_airport: actual_arrival, location_updated_by: actor.id, location_updated_at: new Date() }, { transaction });
       await repairQueue(aircraft, actor, transaction);
     } else if (["join", "withdraw_join", "approve_join", "reject_join"].includes(action)) {
-      requireState(flight, ...(action === "withdraw_join" || action === "reject_join" ? ["approved", "needs_review"] : ["approved"]));
+      requireState(flight, ...(action === "withdraw_join" ? ["approved", "needs_review", "in_progress"] : action === "reject_join" ? ["approved", "needs_review"] : ["approved"]));
       if (action === "join") {
         await eligible(actor.id, transaction);
         if (flight.captain_id === actor.id) throw new SchedulingError("You are already the captain", 409);

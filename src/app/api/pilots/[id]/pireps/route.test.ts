@@ -16,6 +16,7 @@ vi.mock("@/lib/models", () => ({
     Aircraft: {},
     PirepComment: {},
     Pilot: {},
+    Multiplier: { findOne: vi.fn().mockResolvedValue(null) },
   },
 }));
 
@@ -51,7 +52,13 @@ describe("linked pilot PIREP details", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
-      pirep: { ...report, flighttime: "01:45" },
+      pirep: {
+        ...report,
+        flighttime: "01:45",
+        originalFlightTime: "01:45",
+        multiplierCode: "",
+        editNotes: "",
+      },
     });
     expect(mocks.findPirep).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 123, pilotid: 42 },

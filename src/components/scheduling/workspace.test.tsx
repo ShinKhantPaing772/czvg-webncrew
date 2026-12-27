@@ -255,6 +255,22 @@ describe("pilot scheduling visibility", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(document.body.textContent).not.toContain("FLIGHT-APPROVED");
   });
+  it("shows a leave button for approved crew on an in-progress flight", async () => {
+    data = {
+      ...data,
+      pilotId: 2,
+      flights: [{
+        ...flight(1, "in_progress"),
+        members: [{ id: 1, flight_id: 1, pilot_id: 2, status: "approved", pilot: { id: 2, name: "First Officer", callsign: "WNC2" } }],
+      }],
+    };
+    await render(); await filter("all"); await selectFlight("in_progress");
+    expect(button("Request leave")).toBeDefined();
+    await act(async () => button("Request leave").click());
+    expect(document.body.textContent).toContain("Request leave from this crew?");
+    await act(async () => button("Confirm").click());
+    expect(mocks.mutate).toHaveBeenCalledWith({ action: "withdraw_join", flight_id: 1 });
+  });
   it("closes a pending pilot amendment when a refresh cancels the flight", async () => {
     await render(); await selectFlight("pending");
     await act(async () => button("Edit flight").click());

@@ -63,7 +63,10 @@ crew bookings are still rejected. Flights on different aircraft can start
 independently, including flights sharing a captain or approved crew. Each
 aircraft must finish its own flight in progress before starting its next leg.
 Pilots can edit or withdraw pending requests. Scheduling admins amend, reassign,
-or cancel approved flights.
+or cancel approved flights. An approved crew member can request leave from an
+approved, in-progress, or needs-review flight; that releases their seat and, when
+the aircraft is IF-linked, queues a crew republish. Pending join requests can
+still be withdrawn.
 
 Pilot views exclude rejected and cancelled flights, including cancelled IF
 schedules. Admins retain these records for review. When choosing an aircraft,

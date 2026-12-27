@@ -14,6 +14,11 @@ vi.mock("next/navigation", () => ({
   useRouter: () => router,
   useSearchParams: () => mocks.searchParams,
 }));
+vi.mock("next/link", () => ({
+  default: ({ href, children }: { href: string; children: ReactNode }) => (
+    <a href={href}>{children}</a>
+  ),
+}));
 vi.mock("@/hooks/use-session", () => ({
   useSession: () => ({ user: { id: 42 } }),
 }));
@@ -120,5 +125,23 @@ describe("PIREP details from the home page", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("PIREP not found");
     expect(container.textContent).toContain("CZ200");
+  });
+
+  it("offers an edit button only while a report is awaiting review", async () => {
+    mocks.searchParams = new URLSearchParams("pirepId=123");
+    mocks.authFetch.mockImplementation(async (url: string) => {
+      if (url.includes("pirepId=")) {
+        return Response.json({ pirep: { ...linkedPirep, status: 0 } });
+      }
+      return Response.json({
+        pireps: [{ ...linkedPirep, id: 200, flightnum: "CZ200" }],
+        pagination: { total: 20, totalPages: 2, currentPage: 1, limit: 10 },
+      });
+    });
+    await act(async () => root.render(<ViewPireps />));
+    const edit = Array.from(document.querySelectorAll("a")).find(
+      (item) => item.textContent?.includes("Edit PIREP"),
+    );
+    expect(edit?.getAttribute("href")).toBe("/crew/file-pirep?pirepId=123");
   });
 });

@@ -6,6 +6,10 @@ import { requireCrewAuth } from "@/lib/server-auth";
 import { canPilotUseAircraft } from "@/lib/aircraft-eligibility";
 import { postDiscordWebhook } from "@/lib/discord-webhook";
 import { getPilotRankTime } from "@/lib/pilot-flight-time";
+import {
+  MAX_PIREP_COMMENTS,
+} from "@/lib/pirep-comments";
+import { PENDING_PIREP_STATUS } from "@/lib/pirep-edit";
 
 function normalizeIcao(value: unknown) {
   return typeof value === "string" ? value.trim().toUpperCase() : "";
@@ -308,6 +312,259 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: "Failed to submit PIREP" },
       { status: 500 }
+    );
+  }
+}
+
+export async function PUT(request: NextRequest) {
+  try {
+    const auth = await requireCrewAuth(request);
+    if (!auth.ok) return auth.response;
+
+    const body = await request.json();
+    const {
+      id,
+      flightnum,
+      departure,
+      arrival,
+      flightTime,
+      date,
+      aircraftId,
+      fuelUsed,
+      multi,
+      notes,
+    } = body;
+
+    const pirepId = Number(id);
+    if (!Number.isInteger(pirepId) || pirepId <= 0) {
+      return NextResponse.json({ error: "PIREP ID is required" }, { status: 400 });
+    }
+
+    const existing = await models.Pirep.findByPk(pirepId);
+    if (!existing) {
+      return NextResponse.json({ error: "PIREP not found" }, { status: 404 });
+    }
+    if (Number(existing.pilotid) !== Number(auth.user.id)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    if (Number(existing.status) !== PENDING_PIREP_STATUS) {
+      return NextResponse.json(
+        { error: "This PIREP can only be edited before review" },
+        { status: 409 },
+      );
+    }
+
+    const normalizedDeparture = normalizeIcao(departure);
+    const normalizedArrival = normalizeIcao(arrival);
+
+    if (!/^[A-Z0-9]{4}$/.test(normalizedDeparture)) {
+      return NextResponse.json(
+        { error: "Departure ICAO must be 4 characters" },
+        { status: 400 },
+      );
+    }
+
+    if (!/^[A-Z0-9]{4}$/.test(normalizedArrival)) {
+      return NextResponse.json(
+        { error: "Arrival ICAO must be 4 characters" },
+        { status: 400 },
+      );
+    }
+
+    const parsedAircraftId = Number(aircraftId);
+    if (!Number.isInteger(parsedAircraftId) || parsedAircraftId <= 0) {
+      return NextResponse.json(
+        { error: "Aircraft ID is required" },
+        { status: 400 },
+      );
+    }
+
+    const keepingAircraft = parsedAircraftId === Number(existing.aircraftid);
+    const aircraft = await models.Aircraft.findOne({
+      where: keepingAircraft
+        ? { id: parsedAircraftId }
+        : { id: parsedAircraftId, status: 1 },
+    });
+    if (!aircraft) {
+      return NextResponse.json(
+        { error: "Selected aircraft is not available" },
+        { status: 400 },
+      );
+    }
+
+    if (!keepingAircraft && !(await canPilotUseAircraft(auth.user.id, aircraft))) {
+      return NextResponse.json(
+        { error: "You do not meet this aircraft's rank or award requirement" },
+        { status: 403 },
+      );
+    }
+
+    const totalSeconds = parseFlightTime(flightTime);
+    if (totalSeconds === null || totalSeconds <= 0) {
+      return NextResponse.json(
+        { error: "Invalid flight time format. Expected HH:MM" },
+        { status: 400 },
+      );
+    }
+
+    const parsedDate = parseFlightDate(date);
+    if (!parsedDate) {
+      return NextResponse.json(
+        { error: "Invalid flight date" },
+        { status: 400 },
+      );
+    }
+
+    let parsedFuel;
+    try {
+      parsedFuel = parseFloat(fuelUsed);
+      if (!Number.isFinite(parsedFuel) || parsedFuel < 0) {
+        throw new Error("Invalid fuel amount");
+      }
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid fuel amount" },
+        { status: 400 },
+      );
+    }
+
+    let multiplier = null;
+    if (multi && typeof multi === "string" && multi.trim() !== "") {
+      const multiplierCode = Number(multi.trim());
+      if (!Number.isInteger(multiplierCode) || multiplierCode < -2_147_483_648 || multiplierCode > 2_147_483_647) {
+        return NextResponse.json({ error: "Invalid multiplier code" }, { status: 400 });
+      }
+      multiplier = await models.Multiplier.findOne({
+        where: { code: multiplierCode },
+      });
+
+      if (!multiplier) {
+        return NextResponse.json(
+          { error: "Invalid multiplier code" },
+          { status: 400 },
+        );
+      }
+
+      if (!(await canUseMultiplier(auth.user.id, multiplier.minrankid))) {
+        return NextResponse.json(
+          { error: "You do not meet the rank requirement for this multiplier" },
+          { status: 403 },
+        );
+      }
+    }
+
+    const adjustedSeconds = multiplier
+      ? totalSeconds * multiplier.multiplier
+      : totalSeconds;
+    const flightDate = parsedDate.toISOString().slice(0, 10);
+    const trimmedFlightnum = String(flightnum || "").trim();
+    if (trimmedFlightnum.length < 2) {
+      return NextResponse.json(
+        { error: "Flight number must be at least 2 characters." },
+        { status: 400 },
+      );
+    }
+
+    const duplicatePirep = await models.Pirep.findOne({
+      where: {
+        id: { [Op.ne]: pirepId },
+        pilotid: auth.user.id,
+        [Op.and]: [sqlWhere(fn("lower", col("flightnum")), trimmedFlightnum.toLowerCase())],
+        departure: normalizedDeparture,
+        arrival: normalizedArrival,
+        aircraftid: parsedAircraftId,
+        flighttime: Math.round(adjustedSeconds),
+        date: flightDate,
+      },
+      attributes: ["id"],
+    });
+
+    if (duplicatePirep) {
+      return NextResponse.json(
+        {
+          error:
+            "This exact PIREP already exists for the same flight, route, aircraft, date, and duration.",
+        },
+        { status: 409 },
+      );
+    }
+
+    const trimmedNotes = typeof notes === "string" ? notes.trim() : "";
+
+    const pirep = await sequelize.transaction(async (transaction) => {
+      const lockedPirep = await models.Pirep.findByPk(pirepId, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!lockedPirep) {
+        throw Object.assign(new Error("PIREP not found"), { status: 404 });
+      }
+      if (Number(lockedPirep.pilotid) !== Number(auth.user.id)) {
+        throw Object.assign(new Error("Forbidden"), { status: 403 });
+      }
+      if (Number(lockedPirep.status) !== PENDING_PIREP_STATUS) {
+        throw Object.assign(new Error("This PIREP can only be edited before review"), { status: 409 });
+      }
+
+      await lockedPirep.update(
+        {
+          flightnum: trimmedFlightnum,
+          departure: normalizedDeparture,
+          arrival: normalizedArrival,
+          flighttime: Math.round(adjustedSeconds),
+          date: flightDate,
+          aircraftid: parsedAircraftId,
+          fuelused: Math.round(parsedFuel),
+          multi: multiplier ? multiplier.name : "None",
+        },
+        { transaction },
+      );
+
+      const comments = await models.PirepComment.findAll({
+        where: { pirepid: pirepId },
+        order: [["id", "ASC"]],
+        transaction,
+      });
+      const firstComment = comments[0];
+      if (firstComment && Number(firstComment.userid) === Number(auth.user.id)) {
+        if (trimmedNotes) {
+          await firstComment.update({ content: trimmedNotes }, { transaction });
+        }
+      } else if (trimmedNotes) {
+        if (comments.length >= MAX_PIREP_COMMENTS) {
+          throw Object.assign(
+            new Error(`This PIREP has reached the ${MAX_PIREP_COMMENTS}-comment limit.`),
+            { status: 409 },
+          );
+        }
+        await models.PirepComment.create(
+          {
+            pirepid: pirepId,
+            userid: auth.user.id,
+            content: trimmedNotes,
+          },
+          { transaction },
+        );
+      }
+
+      return lockedPirep;
+    });
+
+    return NextResponse.json({ pirep });
+  } catch (error) {
+    const status = typeof error === "object" && error && "status" in error
+      ? Number((error as { status?: number }).status)
+      : 500;
+    if (status === 403 || status === 404 || status === 409) {
+      return NextResponse.json(
+        { error: error instanceof Error ? error.message : "Failed to update PIREP" },
+        { status },
+      );
+    }
+    console.error("[PIREP] Error updating:", error);
+    return NextResponse.json(
+      { error: "Failed to update PIREP" },
+      { status: 500 },
     );
   }
 }
