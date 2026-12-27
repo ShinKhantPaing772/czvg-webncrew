@@ -133,7 +133,7 @@ export default function Home() {
             alt="China Southern aircraft on the runway"
             fill
             className="object-cover"
-            priority
+            preload
           />
           {/* Default cold blue overlay */}
           <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(2,24,49,0.92),rgba(2,24,49,0.76)_46%,rgba(2,24,49,0.2))]" />

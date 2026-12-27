@@ -2,7 +2,7 @@
 
 ## 1) Big-picture architecture
 
-- Next.js 15 (App Router) and React 19 with the `src/app` folder.
+- Next.js 16 (App Router) and React 19 with the `src/app` folder.
 - Public routes under `/` and crew routes under `/crew`; `/crew` uses `src/app/crew/layout.tsx` + `AuthGuard`.
 - API endpoints under `src/app/api/*`, all server `route.ts` handlers.
 - Database via Sequelize MySQL in `src/lib/database.ts`, models in `src/lib/models/index.ts` (Pilot, Token, Pirep, Route, etc.).

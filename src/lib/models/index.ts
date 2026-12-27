@@ -228,7 +228,7 @@ class Route extends Model {
   declare arr: string;
   declare duration: number;
   declare notes: string;
-  Aircraft: any;
+  declare Aircraft: any;
 }
 Route.init(
   {

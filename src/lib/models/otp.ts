@@ -2,12 +2,12 @@ import { DataTypes, Model } from "sequelize";
 import sequelize from "../database";
 
 class OTP extends Model {
-  public id!: number;
-  public email!: string;
-  public otp!: string;
-  public expires!: Date;
-  public createdAt!: Date;
-  public updatedAt!: Date;
+  declare id: number;
+  declare email: string;
+  declare otp: string;
+  declare expires: Date;
+  declare createdAt: Date;
+  declare updatedAt: Date;
 }
 
 OTP.init(
