@@ -341,8 +341,8 @@ export async function PUT(request: Request) {
 
     const updatedPirep = await serializePirep(Number(id));
 
-    if (updates.status === 1 && updatedPirep?.pilot?.id) {
-      const pilotId = Number(updatedPirep.pilot.id);
+    if (updates.status === 1 && updatedPirep?.Pilot?.id) {
+      const pilotId = Number(updatedPirep.Pilot.id);
       // `after` keeps the serverless function alive until awards are granted.
       after(() =>
         evaluateAndGrantAwards(pilotId).catch((evalErr) => {
