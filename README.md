@@ -101,6 +101,13 @@ for scheduling's separate short transactions; test the combined connection
 usage before cutover. Database sessions use UTC and statements have a
 15-second timeout.
 
+Vercel freezes a process between requests, together with its open connections.
+The app therefore replaces a connection that sat unused for 3 seconds, gives a
+login 4 seconds and tries it up to three times, and asks PostgreSQL (14 or
+later) to close sessions that stay idle for 10 seconds. A failed login is logged
+as `[Database] Could not open a connection`. A statement that reached the
+database is never repeated.
+
 Infinite Flight's terms allow Live API data only in short-lived caches. See
 [.github/llms.txt](./.github/llms.txt) before storing anything from it.
 

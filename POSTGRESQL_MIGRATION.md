@@ -147,9 +147,11 @@ Aiven free PostgreSQL has a service-wide budget of 20 connections. The app's
 `DB_POOL_MAX` defaults to `3` per process, with a minimum of `2`, and the pool
 keeps no minimum idle connections. Vercel processes, preview deployments,
 scripts, tests and operator sessions all share the service limit. A small
-per-process pool does not impose a global cap. Measure representative combined
-traffic and simultaneous scheduling operations, including deployment overlap;
-require spare connections and no acquisition stalls before accepting cutover.
+per-process pool does not impose a global cap. PostgreSQL closes sessions left
+idle for 10 seconds, so a frozen process does not hold on to them. Measure
+representative combined traffic and simultaneous scheduling operations,
+including deployment overlap; require spare connections and no acquisition
+stalls before accepting cutover.
 Do not point preview deployments at production during this test.
 
 ## 5. Later production cutover
