@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => {
     signToken: vi.fn(),
     sendEmail: vi.fn(),
     isIfcLookupRateLimited: vi.fn(),
+    isLoginRateLimited: vi.fn(),
+    clearLoginAttempts: vi.fn(),
     getInfiniteFlightUser: vi.fn(),
     findInfiniteFlightUser: vi.fn(),
     InfiniteFlightApiError,
@@ -42,6 +44,11 @@ vi.mock("@/lib/infinite-flight-api", () => ({
 
 vi.mock("@/lib/infinite-flight/lookup-rate-limit", () => ({
   isIfcLookupRateLimited: mocks.isIfcLookupRateLimited,
+}));
+
+vi.mock("@/lib/auth/login-rate-limit", () => ({
+  isLoginRateLimited: mocks.isLoginRateLimited,
+  clearLoginAttempts: mocks.clearLoginAttempts,
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -102,6 +109,33 @@ describe("POST /api/auth login status routing", () => {
     mocks.createToken.mockReset().mockResolvedValue({});
     mocks.comparePassword.mockReset().mockResolvedValue(true);
     mocks.signToken.mockReset().mockReturnValue("signed-token");
+    mocks.isLoginRateLimited.mockReset().mockResolvedValue(false);
+    mocks.clearLoginAttempts.mockReset();
+  });
+
+  it("refuses to check any password while there were too many attempts", async () => {
+    mocks.findPilot.mockResolvedValue(pilotWithStatus(1));
+    mocks.isLoginRateLimited.mockResolvedValue(true);
+
+    const request = loginRequest();
+    const response = await POST(request);
+
+    expect(response.status).toBe(429);
+    expect((await response.json()).error).toContain("Too many login attempts");
+    expect(mocks.isLoginRateLimited).toHaveBeenCalledWith("pilot@example.com", request);
+    expect(mocks.comparePassword).not.toHaveBeenCalled();
+    expect(mocks.createToken).not.toHaveBeenCalled();
+  });
+
+  it("only forgets earlier attempts after the right password", async () => {
+    mocks.findPilot.mockResolvedValue(pilotWithStatus(1));
+    mocks.comparePassword.mockResolvedValueOnce(false);
+    await POST(loginRequest("wrong-password"));
+    expect(mocks.clearLoginAttempts).not.toHaveBeenCalled();
+
+    const request = loginRequest();
+    expect((await POST(request)).status).toBe(200);
+    expect(mocks.clearLoginAttempts).toHaveBeenCalledExactlyOnceWith("pilot@example.com", request);
   });
 
   it.each([

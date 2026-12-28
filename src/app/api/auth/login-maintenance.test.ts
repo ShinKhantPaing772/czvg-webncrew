@@ -22,6 +22,7 @@ vi.mock("@/lib/infinite-flight-api", () => ({
   InfiniteFlightApiError: class extends Error {},
 }));
 vi.mock("@/lib/infinite-flight/lookup-rate-limit", () => ({ isIfcLookupRateLimited: vi.fn() }));
+vi.mock("@/lib/auth/login-rate-limit", () => ({ isLoginRateLimited: vi.fn(), clearLoginAttempts: vi.fn() }));
 vi.mock("@/lib/email", () => ({ applicationReceivedEmail: vi.fn(), getApplicantPortalUrl: vi.fn(), sendEmail: vi.fn() }));
 
 import { POST } from "./route";

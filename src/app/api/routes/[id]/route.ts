@@ -1,13 +1,17 @@
 import { NextResponse } from "next/server";
 import sequelize from "@/lib/database";
+import { requireCrewAuth } from "@/lib/server-auth";
 import { formatFlightTime } from "@/lib/utils/time";
 import { QueryTypes } from "sequelize";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await requireCrewAuth(request);
+    if (!auth.ok) return auth.response;
+
     const { id: routeId } = await params;
 
     // Build the SQL query to get route details with aircraft
@@ -56,7 +60,7 @@ export async function GET(
       );
     }
 
-    // Get recent flights on this route
+    // Get recent approved flights on this route
     const recentFlightsQuery = `
       SELECT 
         p.id, 
@@ -71,6 +75,7 @@ export async function GET(
       JOIN aircraft a ON p.aircraftid = a.id
       JOIN pilots pilot ON p.pilotid = pilot.id
       WHERE LOWER(p.departure) = LOWER(:dep) AND LOWER(p.arrival) = LOWER(:arr)
+        AND p.status = 1
       ORDER BY p.date DESC
       LIMIT 10
     `;

@@ -2,7 +2,12 @@ import { NextResponse } from "next/server";
 import { col, fn, QueryTypes, where as sqlWhere } from "sequelize";
 import sequelize from "@/lib/database";
 import { models } from "@/lib/models";
-import { requirePermission } from "@/lib/server-auth";
+import { canAccessCrewCenter } from "@/lib/pilot-status";
+import {
+  hasPermission,
+  requirePermission,
+  type AuthenticatedUser,
+} from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -62,8 +67,57 @@ function normalizePermissions(permissions: unknown) {
   );
 }
 
-async function replaceUserPermissions(userid: number, permissions: string[]) {
+/**
+ * Replaces a pilot's permissions; an empty list removes their access.
+ * Returns the response to send when the change is not allowed.
+ */
+async function replaceUserPermissions(
+  actor: AuthenticatedUser,
+  userid: number,
+  permissions: string[],
+) {
   return sequelize.transaction(async (transaction) => {
+    // The lock makes simultaneous changes wait for each other, so two Super
+    // Admins removing one another cannot leave the site without any.
+    const superAdmins = await models.Permission.findAll({
+      where: { name: "admin" },
+      attributes: ["id", "userid"],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    const isSuperAdmin = superAdmins.some((row) => row.userid === userid);
+    const staysSuperAdmin = permissions.includes("admin");
+
+    if ((isSuperAdmin || staysSuperAdmin) && !hasPermission(actor, "admin")) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Only a Super Admin can give, change or remove Super Admin access",
+        },
+        { status: 403 },
+      );
+    }
+
+    if (isSuperAdmin && !staysSuperAdmin) {
+      const others = await models.Pilot.findAll({
+        where: {
+          id: superAdmins.map((row) => row.userid).filter((id) => id !== userid),
+        },
+        attributes: ["status"],
+        transaction,
+      });
+      if (!others.some((pilot) => canAccessCrewCenter(pilot.status))) {
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              "This is the only active Super Admin. Give another active pilot Super Admin access first",
+          },
+          { status: 409 },
+        );
+      }
+    }
+
     await models.Permission.destroy({
       where: { userid },
       transaction,
@@ -75,6 +129,7 @@ async function replaceUserPermissions(userid: number, permissions: string[]) {
         { transaction },
       );
     }
+    return null;
   });
 }
 
@@ -144,7 +199,12 @@ export async function POST(request: Request) {
       );
     }
 
-    await replaceUserPermissions(pilot.id, rolePermissionMap[roleId]);
+    const refusal = await replaceUserPermissions(
+      auth.user,
+      pilot.id,
+      rolePermissionMap[roleId],
+    );
+    if (refusal) return refusal;
 
     return NextResponse.json({
       success: true,
@@ -183,7 +243,8 @@ export async function PUT(request: Request) {
       );
     }
 
-    await replaceUserPermissions(userid, permissions);
+    const refusal = await replaceUserPermissions(auth.user, userid, permissions);
+    if (refusal) return refusal;
 
     return NextResponse.json({
       success: true,
@@ -213,7 +274,8 @@ export async function DELETE(request: Request) {
       );
     }
 
-    await models.Permission.destroy({ where: { userid } });
+    const refusal = await replaceUserPermissions(auth.user, userid, []);
+    if (refusal) return refusal;
 
     return NextResponse.json({
       success: true,

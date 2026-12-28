@@ -14,6 +14,10 @@ import {
   getInfiniteFlightUser,
   InfiniteFlightApiError,
 } from "@/lib/infinite-flight-api";
+import {
+  clearLoginAttempts,
+  isLoginRateLimited,
+} from "@/lib/auth/login-rate-limit";
 import { isIfcLookupRateLimited } from "@/lib/infinite-flight/lookup-rate-limit";
 import { extractInfiniteFlightMetrics } from "@/lib/infinite-flight/user-metrics";
 import { canPilotLogIn, getCrewLandingPath } from "@/lib/pilot-status";
@@ -61,7 +65,7 @@ export async function POST(request: NextRequest) {
     // Awaited so unexpected errors reach the JSON error response below.
     switch (action) {
       case "login":
-        return await handleLogin(data);
+        return await handleLogin(data, request);
       case "signup":
         return await handleSignup(data, request);
       default:
@@ -82,14 +86,21 @@ export async function POST(request: NextRequest) {
   }
 }
 
-async function handleLogin({
-  email,
-  password,
-}: {
-  email: string;
-  password: string;
-}) {
+async function handleLogin(
+  { email, password }: { email: string; password: string },
+  request: Request,
+) {
   const normalizedEmail = email.trim().toLowerCase();
+
+  if (await isLoginRateLimited(normalizedEmail, request)) {
+    return NextResponse.json(
+      {
+        error:
+          "Too many login attempts. Please wait 15 minutes or reset your password.",
+      },
+      { status: 429 },
+    );
+  }
 
   let pilot;
   try {
@@ -146,6 +157,7 @@ async function handleLogin({
 
   try {
     const tokenString = await createAuthToken(pilot.id, pilot.email);
+    await clearLoginAttempts(normalizedEmail, request);
 
     const response = NextResponse.json(
       {
