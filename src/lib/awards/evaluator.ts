@@ -8,6 +8,12 @@ import {
 } from "@/lib/notifications";
 import { getSafeAwards } from "./columns";
 import { MASTER_BADGES } from "./catalog";
+import {
+  evaluateCriteria,
+  isRetiredCriteria,
+  parseCriteria,
+  summarizePireps,
+} from "./rules.mjs";
 
 export interface AwardCriteria {
   type:
@@ -55,44 +61,13 @@ export interface EvaluatedBadge {
 }
 
 /**
- * Parses criteria from database JSON or string.
+ * Computes pilot operational statistics from the pilot's PIREPs.
  */
-export function parseCriteria(raw: unknown): AwardCriteria | null {
-  if (!raw) return null;
-  if (typeof raw === "object") return raw as AwardCriteria;
-  if (typeof raw === "string") {
-    try {
-      return JSON.parse(raw) as AwardCriteria;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
-interface PilotStats {
-  totalSeconds: number;
-  totalHours: number;
-  totalFlights: number;
-  maxSingleDurationHours: number;
-  airportCounts: Map<string, number>;
-  routeCounts: Map<string, number>;
-  aircraftCounts: Map<string, number>;
-  nightFlights: number;
-  membershipDays: number;
-}
-
-/**
- * Computes pilot operational statistics from all approved PIREPs.
- */
-async function computePilotStats(
-  pilotId: number,
-  transaction?: Transaction,
-): Promise<PilotStats> {
-  const [approvedPireps, pilot] = await Promise.all([
+async function computePilotStats(pilotId: number, transaction?: Transaction) {
+  const [pireps, pilot] = await Promise.all([
     models.Pirep.findAll({
-      where: { pilotid: pilotId, status: 1 },
-      attributes: ["id", "departure", "arrival", "flighttime", "date"],
+      where: { pilotid: pilotId },
+      attributes: ["id", "departure", "arrival", "flighttime", "status"],
       include: [
         {
           model: models.Aircraft,
@@ -101,6 +76,7 @@ async function computePilotStats(
           required: false,
         },
       ],
+      order: [["id", "ASC"]],
       transaction,
     }),
     models.Pilot.findByPk(pilotId, {
@@ -109,287 +85,16 @@ async function computePilotStats(
     }),
   ]);
 
-  let totalSeconds = 0;
-  let maxSingleSeconds = 0;
-  const airportCounts = new Map<string, number>();
-  const routeCounts = new Map<string, number>();
-  const aircraftCounts = new Map<string, number>();
-  let nightFlights = 0;
-
-  for (const pirep of approvedPireps as any[]) {
-    const seconds = Number(pirep.flighttime || 0);
-    totalSeconds += seconds;
-    if (seconds > maxSingleSeconds) maxSingleSeconds = seconds;
-
-    const dep = String(pirep.departure || "").trim().toUpperCase();
-    const arr = String(pirep.arrival || "").trim().toUpperCase();
-
-    if (dep) airportCounts.set(dep, (airportCounts.get(dep) || 0) + 1);
-    if (arr) airportCounts.set(arr, (airportCounts.get(arr) || 0) + 1);
-
-    if (dep && arr) {
-      const pairKey1 = `${dep}-${arr}`;
-      const pairKey2 = `${arr}-${dep}`;
-      routeCounts.set(pairKey1, (routeCounts.get(pairKey1) || 0) + 1);
-      if (pairKey1 !== pairKey2) {
-        routeCounts.set(pairKey2, (routeCounts.get(pairKey2) || 0) + 1);
-      }
-    }
-
-    const aircraftName = pirep.Aircraft?.name
-      ? String(pirep.Aircraft.name).toUpperCase()
-      : "";
-    if (aircraftName) {
-      aircraftCounts.set(
-        aircraftName,
-        (aircraftCounts.get(aircraftName) || 0) + 1,
-      );
-    }
-
-    if (pirep.date) {
-      const flightDate = new Date(pirep.date);
-      const hours = flightDate.getUTCHours();
-      if (hours >= 21 || hours <= 5) {
-        nightFlights += 1;
-      }
-    }
-  }
-
-  let membershipDays = 0;
-  if ((pilot as any)?.joined) {
-    const joinedTime = new Date((pilot as any).joined).getTime();
-    membershipDays = Math.max(
-      0,
-      Math.floor((Date.now() - joinedTime) / (1000 * 60 * 60 * 24)),
-    );
-  }
-
-  return {
-    totalSeconds,
-    totalHours: totalSeconds / 3600,
-    totalFlights: approvedPireps.length,
-    maxSingleDurationHours: maxSingleSeconds / 3600,
-    airportCounts,
-    routeCounts,
-    aircraftCounts,
-    nightFlights,
-    membershipDays,
-  };
-}
-
-/**
- * Checks if pilot meets criteria and computes progress.
- */
-export function evaluateCriteria(
-  criteria: AwardCriteria,
-  stats: PilotStats,
-): { meets: boolean; progress: ProgressInfo } {
-  switch (criteria.type) {
-    case "hours": {
-      const target = Number(criteria.threshold || 0);
-      const current = Math.round(stats.totalHours * 10) / 10;
-      const percentage =
-        target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 100;
-      return {
-        meets: current >= target,
-        progress: {
-          current,
-          target,
-          percentage,
-          unit: "hours",
-          label: `${current} / ${target} hrs`,
-        },
-      };
-    }
-
-    case "flights": {
-      const target = Number(criteria.threshold || 0);
-      const current = stats.totalFlights;
-      const percentage =
-        target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 100;
-      return {
-        meets: current >= target,
-        progress: {
-          current,
-          target,
-          percentage,
-          unit: "flights",
-          label: `${current} / ${target} flights`,
-        },
-      };
-    }
-
-    case "airport": {
-      const icao = String(criteria.icao || "").toUpperCase();
-      const target = Number(criteria.count || 1);
-      const current = stats.airportCounts.get(icao) || 0;
-      const percentage =
-        target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 100;
-      return {
-        meets: current >= target,
-        progress: {
-          current,
-          target,
-          percentage,
-          unit: "flights",
-          label: `${current} / ${target} flights at ${icao}`,
-        },
-      };
-    }
-
-    case "route": {
-      const [apt1, apt2] = (criteria.airports || []).map((a) =>
-        String(a).toUpperCase(),
-      );
-      const target = Number(criteria.count || 1);
-      let current = 0;
-      if (apt1 && apt2) {
-        current = stats.routeCounts.get(`${apt1}-${apt2}`) || 0;
-      }
-      const percentage =
-        target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 100;
-      return {
-        meets: current >= target,
-        progress: {
-          current,
-          target,
-          percentage,
-          unit: "flights",
-          label: `${current} / ${target} sectors`,
-        },
-      };
-    }
-
-    case "aircraft": {
-      const pattern = String(criteria.match || "").toUpperCase();
-      const target = Number(criteria.count || 1);
-      let current = 0;
-      const regex = new RegExp(pattern, "i");
-
-      for (const [name, count] of stats.aircraftCounts.entries()) {
-        if (regex.test(name)) {
-          current += count;
-        }
-      }
-
-      const percentage =
-        target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 100;
-      return {
-        meets: current >= target,
-        progress: {
-          current,
-          target,
-          percentage,
-          unit: "flights",
-          label: `${current} / ${target} flights on ${criteria.match}`,
-        },
-      };
-    }
-
-    case "single_duration_hours": {
-      const target = Number(criteria.threshold || 10);
-      const current = Math.round(stats.maxSingleDurationHours * 10) / 10;
-      const percentage =
-        target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 100;
-      return {
-        meets: current >= target,
-        progress: {
-          current,
-          target,
-          percentage,
-          unit: "hours",
-          label: `Max ${current} / ${target} hrs`,
-        },
-      };
-    }
-
-    case "night_flights": {
-      const target = Number(criteria.count || 3);
-      const current = stats.nightFlights;
-      const percentage =
-        target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 100;
-      return {
-        meets: current >= target,
-        progress: {
-          current,
-          target,
-          percentage,
-          unit: "flights",
-          label: `${current} / ${target} night flights`,
-        },
-      };
-    }
-
-    case "airports_multi": {
-      const airports = (criteria.airports || []).map((a) =>
-        String(a).toUpperCase(),
-      );
-      const target = Number(criteria.count || 1);
-      let current = 0;
-      for (const icao of airports) {
-        current += stats.airportCounts.get(icao) || 0;
-      }
-      const percentage =
-        target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 100;
-      return {
-        meets: current >= target,
-        progress: {
-          current,
-          target,
-          percentage,
-          unit: "flights",
-          label: `${current} / ${target} sectors in region`,
-        },
-      };
-    }
-
-    case "clean_streak": {
-      const target = Number(criteria.count || 20);
-      const current = stats.totalFlights;
-      const percentage =
-        target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 100;
-      return {
-        meets: current >= target,
-        progress: {
-          current,
-          target,
-          percentage,
-          unit: "flights",
-          label: `${current} / ${target} approved flights`,
-        },
-      };
-    }
-
-    case "membership_days": {
-      const target = Number(criteria.days || 365);
-      const current = stats.membershipDays;
-      const percentage =
-        target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 100;
-      return {
-        meets: current >= target,
-        progress: {
-          current,
-          target,
-          percentage,
-          unit: "days",
-          label: `${current} / ${target} days active`,
-        },
-      };
-    }
-
-    case "manual":
-    default:
-      return {
-        meets: false,
-        progress: {
-          current: 0,
-          target: 1,
-          percentage: 0,
-          unit: "manual",
-          label: "Special commendation",
-        },
-      };
-  }
+  return summarizePireps(
+    (pireps as any[]).map((pirep) => ({
+      departure: pirep.departure,
+      arrival: pirep.arrival,
+      flighttime: pirep.flighttime,
+      status: pirep.status,
+      aircraftName: pirep.Aircraft?.name,
+    })),
+    (pilot as any)?.joined,
+  );
 }
 
 /**
@@ -629,7 +334,7 @@ export async function getPilotBadgesOverview(
     };
   }
 
-  // In production or when master badges are needed, ensure all 102 badges are present in overview
+  // In production or when master badges are needed, ensure the whole catalog is considered for the overview
   const isTestingCustomAwards =
     process.env.NODE_ENV === "test" &&
     dbAwards.length > 0 &&
@@ -693,16 +398,18 @@ export async function getPilotBadgesOverview(
     }
   }
 
-  const badges: EvaluatedBadge[] = allAwards.map((award) => {
+  const badges: EvaluatedBadge[] = allAwards.flatMap((award) => {
     const awardId = Number(award.id);
     const awardKey = award.name.trim().toLowerCase();
     const isUnlocked = grantMap.has(awardId) || grantedNames.has(awardKey);
     const dateAwarded =
       grantMap.get(awardId) || grantDateByName.get(awardKey) || null;
     const criteria = parseCriteria(award.criteria);
+    const isRetired = isRetiredCriteria(criteria);
+    if (isRetired && !isUnlocked) return [];
 
     let progress: ProgressInfo | null = null;
-    if (criteria && criteria.type !== "manual") {
+    if (criteria && criteria.type !== "manual" && !isRetired) {
       const evaluation = evaluateCriteria(criteria, stats);
       progress = evaluation.progress;
     }

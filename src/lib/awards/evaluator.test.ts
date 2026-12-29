@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { evaluateCriteria, AwardCriteria } from "./evaluator";
+import { MASTER_BADGES } from "./catalog";
+import type { AwardCriteria } from "./evaluator";
+import { evaluateCriteria } from "./rules.mjs";
 
 const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
@@ -33,9 +35,27 @@ vi.mock("@/lib/models", () => ({
 
 import { evaluateAndGrantAwards, getPilotBadgesOverview } from "./evaluator";
 
+const NIGHT_AWARDS = ["Night Owl Aviator", "Midnight Cruiser 10", "Midnight Phantom 30"];
+
+/** Stores PIREPs in filing order: a = approved, r = rejected, p = pending. */
+function storePireps(history: string) {
+  const status: Record<string, number> = { p: 0, a: 1, r: 2 };
+  const pireps = [...history].map((letter, index) => ({
+    id: index + 1,
+    departure: "ZGGG",
+    arrival: "ZBAD",
+    flighttime: 3600,
+    date: "2026-12-01", // a DATE column: no time of day
+    status: status[letter],
+    Aircraft: null,
+  }));
+  mocks.findPireps.mockImplementation(async ({ where }) =>
+    pireps.filter((pirep) => where.status === undefined || pirep.status === where.status),
+  );
+}
+
 describe("evaluateCriteria", () => {
   const dummyStats = {
-    totalSeconds: 36000, // 10 hours
     totalHours: 10,
     totalFlights: 4,
     maxSingleDurationHours: 4.5,
@@ -52,7 +72,8 @@ describe("evaluateCriteria", () => {
       ["AIRBUS A350-900", 2],
       ["BOEING 777-300ER", 1],
     ]),
-    nightFlights: 1,
+    cleanStreak: 1,
+    bestCleanStreak: 3,
     membershipDays: 100,
   };
 
@@ -125,7 +146,7 @@ describe("evaluateCriteria", () => {
     expect(evaluateCriteria(failSingle, dummyStats).meets).toBe(false);
   });
 
-  it("evaluates airports_multi and clean_streak correctly", () => {
+  it("evaluates airports_multi correctly", () => {
     const meetMulti: AwardCriteria = {
       type: "airports_multi",
       airports: ["ZGGG", "ZBAD"],
@@ -139,11 +160,23 @@ describe("evaluateCriteria", () => {
 
     expect(evaluateCriteria(meetMulti, dummyStats).meets).toBe(true);
     expect(evaluateCriteria(failMulti, dummyStats).meets).toBe(false);
+  });
 
-    const meetClean: AwardCriteria = { type: "clean_streak", count: 4 };
-    const failClean: AwardCriteria = { type: "clean_streak", count: 20 };
+  it("evaluates clean_streak by approvals in a row, not by all approved flights", () => {
+    const meetClean: AwardCriteria = { type: "clean_streak", count: 3 };
+    const failClean: AwardCriteria = { type: "clean_streak", count: 4 };
+
     expect(evaluateCriteria(meetClean, dummyStats).meets).toBe(true);
-    expect(evaluateCriteria(failClean, dummyStats).meets).toBe(false);
+    expect(evaluateCriteria(failClean, dummyStats)).toEqual({
+      meets: false,
+      progress: {
+        current: 1,
+        target: 4,
+        percentage: 25,
+        unit: "flights",
+        label: "1 / 4 approved in a row",
+      },
+    });
   });
 });
 
@@ -167,6 +200,7 @@ describe("evaluateAndGrantAwards", () => {
         arrival: "ZBAD",
         flighttime: 7200,
         date: "2026-05-01T10:00:00Z",
+        status: 1,
         Aircraft: { id: 1, name: "Airbus A350-900" },
       },
     ]);
@@ -257,6 +291,49 @@ describe("evaluateAndGrantAwards", () => {
     expect(mocks.createAward).toHaveBeenCalledWith(expect.any(Object), { transaction: savepointObj });
     expect(mocks.bulkCreateGrants).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ transaction: transactionObj }));
   });
+
+  describe("with the full catalog", () => {
+    beforeEach(() => {
+      mocks.findAwards.mockResolvedValue(MASTER_BADGES);
+    });
+
+    async function grantedNames() {
+      const { grantedAwards } = await evaluateAndGrantAwards(10);
+      return grantedAwards.map((award) => award.name);
+    }
+
+    it("never grants the retired night awards", async () => {
+      storePireps("a".repeat(40));
+
+      const names = await grantedNames();
+
+      expect(names).toContain("Crossroads"); // 25 approved flights
+      expect(names.filter((name) => NIGHT_AWARDS.includes(name))).toEqual([]);
+    });
+
+    it.each([
+      ["20 approvals in a row", "a".repeat(20), true],
+      ["a rejection between 19 and 19 approvals", `${"a".repeat(19)}r${"a".repeat(19)}`, false],
+      ["a new run of 20 after a rejection", `${"a".repeat(5)}r${"a".repeat(20)}`, true],
+      ["a run of 20 before a rejection", `${"a".repeat(20)}ra`, true],
+      ["a PIREP still waiting for review as the 20th", `${"a".repeat(19)}p`, false],
+      ["a PIREP still waiting for review in between", `${"a".repeat(10)}p${"a".repeat(10)}`, true],
+    ])("Clean Record 20 with %s", async (_case, history, earned) => {
+      storePireps(history);
+
+      expect((await grantedNames()).includes("Clean Record 20")).toBe(earned);
+      expect(mocks.findPireps.mock.calls[0][0].order).toEqual([["id", "ASC"]]);
+    });
+
+    it("counts only approved flights towards the other awards", async () => {
+      storePireps("aaaarrpp");
+
+      const names = await grantedNames();
+
+      expect(names).toContain("First Light"); // 1 approved flight
+      expect(names).not.toContain("Dawn Flight"); // 5 approved flights
+    });
+  });
 });
 
 describe("getPilotBadgesOverview", () => {
@@ -269,6 +346,7 @@ describe("getPilotBadgesOverview", () => {
         arrival: "ZBAD",
         flighttime: 7200, // 2 hours
         date: "2026-05-01T10:00:00Z",
+        status: 1,
         Aircraft: { id: 1, name: "Airbus A350-900" },
       },
     ]);
@@ -306,5 +384,53 @@ describe("getPilotBadgesOverview", () => {
     expect(secondBadge?.progress?.current).toBe(2);
     expect(secondBadge?.progress?.target).toBe(5);
     expect(secondBadge?.progress?.percentage).toBe(40);
+  });
+
+  it("hides the retired night awards from pilots who do not hold one", async () => {
+    storePireps("a".repeat(40));
+    mocks.findAwards.mockResolvedValue(MASTER_BADGES);
+    mocks.findGrants.mockResolvedValue([]);
+
+    const overview = await getPilotBadgesOverview(10);
+
+    expect(overview.badges.filter((badge) => NIGHT_AWARDS.includes(badge.name))).toEqual([]);
+    expect(overview.totalAvailable).toBe(MASTER_BADGES.length - NIGHT_AWARDS.length);
+  });
+
+  it("keeps a night award for the pilot who already holds it", async () => {
+    const nightOwl = MASTER_BADGES.find((badge) => badge.name === "Night Owl Aviator")!;
+    storePireps("a");
+    mocks.findAwards.mockResolvedValue(MASTER_BADGES);
+    mocks.findGrants.mockResolvedValue([{ awardid: nightOwl.id, dateawarded: "2026-11-01" }]);
+
+    const overview = await getPilotBadgesOverview(10);
+
+    const held = overview.badges.filter((badge) => NIGHT_AWARDS.includes(badge.name));
+    expect(held).toEqual([
+      expect.objectContaining({
+        name: "Night Owl Aviator",
+        isUnlocked: true,
+        dateAwarded: "2026-11-01",
+        progress: null,
+      }),
+    ]);
+    expect(overview.totalUnlocked).toBe(1);
+    expect(overview.totalAvailable).toBe(MASTER_BADGES.length - NIGHT_AWARDS.length + 1);
+  });
+
+  it("shows clean-record progress from the run the pilot is on now", async () => {
+    storePireps(`${"a".repeat(15)}raaa`);
+    mocks.findAwards.mockResolvedValue(MASTER_BADGES);
+    mocks.findGrants.mockResolvedValue([]);
+
+    const { badges } = await getPilotBadgesOverview(10);
+
+    expect(badges.find((badge) => badge.name === "Clean Record 20")?.progress).toEqual({
+      current: 3,
+      target: 20,
+      percentage: 15,
+      unit: "flights",
+      label: "3 / 20 approved in a row",
+    });
   });
 });
