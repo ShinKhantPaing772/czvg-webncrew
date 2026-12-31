@@ -107,7 +107,7 @@ describe("GET /api/acars/current-flight", () => {
     mocks.findRecentCompletedInfiniteFlight.mockResolvedValue(recent);
 
     const request = new NextRequest(
-      "http://localhost/api/acars/current-flight?pilotId=1&refresh=true",
+      "http://localhost/api/acars/current-flight?pilotId=1",
     );
     const response = await GET(request);
     expect(response.status).toBe(200);
@@ -123,7 +123,6 @@ describe("GET /api/acars/current-flight", () => {
     expect(data.meta.flightTimeEstimated).toBe(false);
     expect(mocks.findRecentCompletedInfiniteFlight).toHaveBeenCalledWith(
       "11111111-1111-1111-1111-111111111111",
-      true, // forceRefresh passed
     );
   });
 
@@ -162,7 +161,6 @@ describe("GET /api/acars/current-flight", () => {
     expect(mocks.getInfiniteFlightUserFlight).toHaveBeenCalledWith(
       "11111111-1111-1111-1111-111111111111",
       "22222222-2222-2222-2222-222222222222",
-      false,
     );
   });
 
@@ -191,7 +189,7 @@ describe("GET /api/acars/current-flight", () => {
     });
 
     const request = new NextRequest(
-      "http://localhost/api/acars/current-flight?pilotId=1&refresh=true",
+      "http://localhost/api/acars/current-flight?pilotId=1",
     );
     const response = await GET(request);
     expect(response.status).toBe(200);
@@ -243,7 +241,7 @@ describe("GET /api/acars/current-flight", () => {
     );
 
     const request = new NextRequest(
-      "http://localhost/api/acars/current-flight?pilotId=1&refresh=true",
+      "http://localhost/api/acars/current-flight?pilotId=1",
     );
     const response = await GET(request);
     expect(response.status).toBe(200);

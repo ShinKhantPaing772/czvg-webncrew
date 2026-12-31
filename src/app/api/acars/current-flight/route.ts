@@ -76,9 +76,6 @@ export async function GET(request: NextRequest) {
   const pilotId = request.nextUrl.searchParams.get("pilotId");
   const requestedFlightId =
     request.nextUrl.searchParams.get("flightId")?.trim() ?? "";
-  const forceRefresh =
-    request.nextUrl.searchParams.get("forceRefresh") === "true" ||
-    request.nextUrl.searchParams.get("refresh") === "true";
 
   if (!pilotId) {
     return NextResponse.json(
@@ -120,7 +117,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const currentFlight = await findCurrentFlight(ifUserId, forceRefresh);
+    const currentFlight = await findCurrentFlight(ifUserId);
     let source: "active" | "recent" = "active";
     let sessionId = "";
     let flightId = "";
@@ -134,12 +131,8 @@ export async function GET(request: NextRequest) {
       flightId = getString(flight, ["flightId", "id"]);
 
       const [flightPlanResult, userFlightResult] = await Promise.allSettled([
-        getInfiniteFlightFlightPlan(
-          sessionId,
-          flightId,
-          forceRefresh,
-        ),
-        getInfiniteFlightUserFlight(ifUserId, flightId, forceRefresh),
+        getInfiniteFlightFlightPlan(sessionId, flightId),
+        getInfiniteFlightUserFlight(ifUserId, flightId),
       ]);
 
       if (flightPlanResult.status === "fulfilled") {
@@ -165,7 +158,6 @@ export async function GET(request: NextRequest) {
           const logbookFlight = await findInfiniteFlightInUserLogbook(
             ifUserId,
             flightId,
-            forceRefresh,
           );
           if (logbookFlight) {
             userFlight = mergeFlightRecords(userFlight, logbookFlight);
@@ -196,10 +188,8 @@ export async function GET(request: NextRequest) {
 
       if (activeIsDisconnected || activeIsEmptyGroundSpawn) {
         try {
-          const recentFlight = await findRecentCompletedInfiniteFlight(
-            ifUserId,
-            forceRefresh,
-          );
+          const recentFlight =
+            await findRecentCompletedInfiniteFlight(ifUserId);
           if (recentFlight) {
             const recentId = getString(recentFlight, ["id", "flightId"]);
             const sameFlight =
@@ -222,11 +212,7 @@ export async function GET(request: NextRequest) {
               if (recentId) {
                 try {
                   const { data: detailData } =
-                    await getInfiniteFlightUserFlight(
-                      ifUserId,
-                      recentId,
-                      forceRefresh,
-                    );
+                    await getInfiniteFlightUserFlight(ifUserId, recentId);
                   if (
                     detailData?.result &&
                     typeof detailData.result === "object"
@@ -271,7 +257,6 @@ export async function GET(request: NextRequest) {
           const { data } = await getInfiniteFlightUserFlight(
             ifUserId,
             requestedFlightId,
-            forceRefresh,
           );
           requestedFlight = data.result;
         } catch (error) {
@@ -289,7 +274,6 @@ export async function GET(request: NextRequest) {
             const logbookFlight = await findInfiniteFlightInUserLogbook(
               ifUserId,
               requestedFlightId,
-              forceRefresh,
             );
             if (logbookFlight) {
               requestedFlight = mergeFlightRecords(
@@ -316,21 +300,14 @@ export async function GET(request: NextRequest) {
           recentFlight = requestedFlight;
         }
       } else {
-        recentFlight = await findRecentCompletedInfiniteFlight(
-          ifUserId,
-          forceRefresh,
-        );
-      }
-
-      if (!recentFlight && !forceRefresh) {
-        recentFlight = await findRecentCompletedInfiniteFlight(ifUserId, true);
+        recentFlight = await findRecentCompletedInfiniteFlight(ifUserId);
       }
 
       if (!recentFlight) {
         return NextResponse.json(
           {
             error:
-              "No active or recently completed Infinite Flight flight found for this pilot",
+              "No active or recently completed Infinite Flight flight found for this pilot. If you just landed, try again in 5 minutes.",
           },
           { status: 404, headers: NO_STORE_HEADERS },
         );
@@ -345,7 +322,6 @@ export async function GET(request: NextRequest) {
           const { data: detailData } = await getInfiniteFlightUserFlight(
             ifUserId,
             flightId,
-            forceRefresh,
           );
           if (detailData?.result && typeof detailData.result === "object") {
             recentFlight = mergeFlightRecords(recentFlight, detailData.result);

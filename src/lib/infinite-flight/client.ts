@@ -8,6 +8,8 @@ import {
 
 const API_BASE_URL = "https://api.infiniteflight.com/public/v2";
 const REQUEST_TIMEOUT_MS = 20_000;
+// Unknown user, server or flight. 404 is our own code for a plain HTTP 404.
+const NOT_FOUND_CODES = [1, 5, 6, 404];
 const pendingRequests = new Map<
   string,
   Promise<InfiniteFlightResult<unknown>>
@@ -51,10 +53,7 @@ function parseValidatedEnvelope<T>(
 function throwForApiError(data: InfiniteFlightEnvelope<unknown>) {
   if (data.errorCode === 0) return;
 
-  const status =
-    data.errorCode === 1 || data.errorCode === 5 || data.errorCode === 6
-      ? 404
-      : 502;
+  const status = NOT_FOUND_CODES.includes(data.errorCode) ? 404 : 502;
   throw new InfiniteFlightApiError(
     `Infinite Flight returned error code ${data.errorCode}`,
     status,
@@ -63,7 +62,7 @@ function throwForApiError(data: InfiniteFlightEnvelope<unknown>) {
 }
 
 function isCacheableApiResponse(data: InfiniteFlightEnvelope<unknown>) {
-  return data.errorCode === 0 || [1, 5, 6].includes(data.errorCode);
+  return data.errorCode === 0 || NOT_FOUND_CODES.includes(data.errorCode);
 }
 
 function upstreamHttpStatus(status: number) {
@@ -75,25 +74,20 @@ function upstreamHttpStatus(status: number) {
 export async function requestInfiniteFlight<T>(
   options: RequestOptions<T>,
 ): Promise<InfiniteFlightResult<T>> {
-  const pendingKey = options.forceRefresh
-    ? null
-    : options.cacheKey;
-  const existingRequest = pendingKey ? pendingRequests.get(pendingKey) : undefined;
+  const existingRequest = pendingRequests.get(options.cacheKey);
   if (existingRequest) {
     return existingRequest as Promise<InfiniteFlightResult<T>>;
   }
 
   const request = (async (): Promise<InfiniteFlightResult<T>> => {
     let cached: unknown | null = null;
-    if (!options.forceRefresh) {
-      try {
-        cached = await getCached<unknown>(options.cacheKey);
-      } catch {
-        throw new InfiniteFlightApiError(
-          "Infinite Flight database cache is unavailable",
-          503,
-        );
-      }
+    try {
+      cached = await getCached<unknown>(options.cacheKey);
+    } catch {
+      throw new InfiniteFlightApiError(
+        "Infinite Flight database cache is unavailable",
+        503,
+      );
     }
 
     if (cached !== null) {
@@ -149,26 +143,29 @@ export async function requestInfiniteFlight<T>(
       );
     }
 
-    if (!response.ok) {
+    if (!response.ok && response.status !== 404) {
       throw new InfiniteFlightApiError(
         `Infinite Flight API returned HTTP ${response.status}`,
         upstreamHttpStatus(response.status),
       );
     }
 
-    let payload: unknown;
-    try {
-      payload = await response.json();
-    } catch {
-      throw new InfiniteFlightApiError("Infinite Flight returned invalid JSON");
+    let payload: unknown = { errorCode: 404, result: null };
+    if (response.ok) {
+      try {
+        payload = await response.json();
+      } catch {
+        throw new InfiniteFlightApiError("Infinite Flight returned invalid JSON");
+      }
     }
 
     const data = parseValidatedEnvelope<T>(payload, options.isValidResult);
     if (isCacheableApiResponse(data)) {
+      // "Not found" waits too, but never long enough to block the aircraft list.
       const ttl =
         data.errorCode === 0
           ? options.ttlSeconds
-          : Math.min(options.ttlSeconds, 10);
+          : Math.min(options.ttlSeconds, 5 * 60);
       try {
         await setCached(options.cacheKey, data, ttl);
       } catch {
@@ -182,18 +179,14 @@ export async function requestInfiniteFlight<T>(
     return { data, cacheStatus: "MISS" };
   })();
 
-  if (pendingKey) {
-    pendingRequests.set(
-      pendingKey,
-      request as Promise<InfiniteFlightResult<unknown>>,
-    );
-  }
+  pendingRequests.set(
+    options.cacheKey,
+    request as Promise<InfiniteFlightResult<unknown>>,
+  );
 
   try {
     return await request;
   } finally {
-    if (pendingKey) {
-      pendingRequests.delete(pendingKey);
-    }
+    pendingRequests.delete(options.cacheKey);
   }
 }

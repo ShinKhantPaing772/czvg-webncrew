@@ -94,11 +94,8 @@ export async function resolveInfiniteFlightUserId(pilot: UnknownRecord) {
   return userId;
 }
 
-export async function findCurrentFlight(
-  ifUserId: string,
-  forceRefresh = false,
-) {
-  const { data: sessionsData } = await getInfiniteFlightSessions(forceRefresh);
+export async function findCurrentFlight(ifUserId: string) {
+  const { data: sessionsData } = await getInfiniteFlightSessions();
   const sessions = getArray(sessionsData);
 
   const sessionIds = sessions
@@ -109,10 +106,7 @@ export async function findCurrentFlight(
 
   const results = await Promise.allSettled(
     sessionIds.map(async (sessionId) => {
-      const { data: flightsData } = await getInfiniteFlightFlights(
-        sessionId,
-        forceRefresh,
-      );
+      const { data: flightsData } = await getInfiniteFlightFlights(sessionId);
       const flight = getArray(flightsData).find(
         (item) =>
           getString(item, ["userId", "pilotId", "id"]).toLowerCase() ===
@@ -151,9 +145,8 @@ export async function findCurrentFlight(
 export async function findInfiniteFlightInUserLogbook(
   ifUserId: string,
   flightId: string,
-  forceRefresh = false,
 ) {
-  const { data } = await getInfiniteFlightUserFlights(ifUserId, forceRefresh);
+  const { data } = await getInfiniteFlightUserFlights(ifUserId);
   const normalizedFlightId = normalizeInfiniteFlightId(flightId);
 
   return (
@@ -228,11 +221,8 @@ function hasMeaningfulFlightProgress(flight: UnknownRecord) {
   return Boolean(getString(flight, ["destinationAirport", "arrivalAirport", "arrival"]));
 }
 
-export async function findRecentCompletedInfiniteFlight(
-  ifUserId: string,
-  forceRefresh = false,
-) {
-  const { data } = await getInfiniteFlightUserFlights(ifUserId, forceRefresh);
+export async function findRecentCompletedInfiniteFlight(ifUserId: string) {
+  const { data } = await getInfiniteFlightUserFlights(ifUserId);
   const now = Date.now();
 
   const recentFlights = getArray(data)
