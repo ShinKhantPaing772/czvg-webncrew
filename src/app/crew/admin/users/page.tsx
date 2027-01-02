@@ -185,6 +185,14 @@ export default function Users() {
     fetchusers();
   }, []);
 
+  // A pilot who leaves the list takes the open details window and its confirmation
+  // along. If the confirmation was still fading out, the page stays unclickable.
+  useEffect(() => {
+    if (!document.querySelector("[role=dialog], [role=alertdialog], [role=listbox]")) {
+      document.body.style.pointerEvents = "";
+    }
+  }, [users]);
+
   // Filter users based on search, filters, and active tab
   const filteredUsers = users.filter((user) => {
     const matchesSearch =
