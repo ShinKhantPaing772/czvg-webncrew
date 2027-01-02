@@ -18,6 +18,11 @@ import process from "node:process";
 import nextEnv from "@next/env";
 import pg from "pg";
 import { insertAwardGrants } from "./postgres-awards.mjs";
+import {
+  evaluateCriteria,
+  parseCriteria,
+  summarizePireps,
+} from "../src/lib/awards/rules.mjs";
 import { databaseSslOptions } from "../src/lib/database-ssl.mjs";
 import {
   AWARD_GRANTED_SUBJECT,
@@ -54,93 +59,6 @@ function databaseConfiguration() {
     port,
     ssl: process.env.DB_SSL === "false" ? false : databaseSslOptions(),
   };
-}
-
-function parseCriteria(raw) {
-  if (!raw) return null;
-  if (typeof raw === "object") return raw;
-  if (typeof raw === "string") {
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
-function evaluateCriteria(criteria, stats) {
-  switch (criteria.type) {
-    case "hours": {
-      const target = Number(criteria.threshold || 0);
-      const current = Math.round(stats.totalHours * 10) / 10;
-      return { meets: current >= target };
-    }
-    case "flights": {
-      const target = Number(criteria.threshold || 0);
-      return { meets: stats.totalFlights >= target };
-    }
-    case "airport": {
-      const icao = String(criteria.icao || "").toUpperCase();
-      const target = Number(criteria.count || 1);
-      const current = stats.airportCounts.get(icao) || 0;
-      return { meets: current >= target };
-    }
-    case "route": {
-      const [apt1, apt2] = (criteria.airports || []).map((a) =>
-        String(a).toUpperCase(),
-      );
-      const target = Number(criteria.count || 1);
-      let current = 0;
-      if (apt1 && apt2) {
-        current = stats.routeCounts.get(`${apt1}-${apt2}`) || 0;
-      }
-      return { meets: current >= target };
-    }
-    case "aircraft": {
-      const pattern = String(criteria.match || "").toUpperCase();
-      const target = Number(criteria.count || 1);
-      let current = 0;
-      const regex = new RegExp(pattern, "i");
-      for (const [name, count] of stats.aircraftCounts.entries()) {
-        if (regex.test(name)) {
-          current += count;
-        }
-      }
-      return { meets: current >= target };
-    }
-    case "single_duration_hours": {
-      const target = Number(criteria.threshold || 10);
-      const current = Math.round(stats.maxSingleDurationHours * 10) / 10;
-      return { meets: current >= target };
-    }
-    case "night_flights": {
-      const target = Number(criteria.count || 3);
-      return { meets: stats.nightFlights >= target };
-    }
-    case "airports_multi": {
-      const airports = (criteria.airports || []).map((a) =>
-        String(a).toUpperCase(),
-      );
-      const target = Number(criteria.count || 1);
-      let current = 0;
-      for (const icao of airports) {
-        current += stats.airportCounts.get(icao) || 0;
-      }
-      return { meets: current >= target };
-    }
-    case "clean_streak": {
-      const target = Number(criteria.count || 20);
-      return { meets: stats.totalFlights >= target };
-    }
-    case "membership_days": {
-      const target = Number(criteria.days || 365);
-      return { meets: stats.membershipDays >= target };
-    }
-    case "manual":
-    default:
-      return { meets: false };
-  }
 }
 
 async function main() {
@@ -332,83 +250,19 @@ async function main() {
     for (const pilot of pilots) {
       const pilotId = Number(pilot.id);
 
-      // Fetch approved PIREPs with aircraft name
+      // Fetch PIREPs in filing order with aircraft name
       const { rows: pireps } = await connection.query(
         `
-        SELECT p.id, p.departure, p.arrival, p.flighttime, p.date, a.name AS aircraft_name
+        SELECT p.departure, p.arrival, p.flighttime, p.status, a.name AS "aircraftName"
         FROM "pireps" p
         LEFT JOIN "aircraft" a ON p.aircraftid = a.id
-        WHERE p.pilotid = $1 AND p.status = 1
+        WHERE p.pilotid = $1
+        ORDER BY p.id
       `,
         [pilotId],
       );
 
-      let totalSeconds = 0;
-      let maxSingleSeconds = 0;
-      const airportCounts = new Map();
-      const routeCounts = new Map();
-      const aircraftCounts = new Map();
-      let nightFlights = 0;
-
-      for (const pirep of pireps) {
-        const seconds = Number(pirep.flighttime || 0);
-        totalSeconds += seconds;
-        if (seconds > maxSingleSeconds) maxSingleSeconds = seconds;
-
-        const dep = String(pirep.departure || "").trim().toUpperCase();
-        const arr = String(pirep.arrival || "").trim().toUpperCase();
-
-        if (dep) airportCounts.set(dep, (airportCounts.get(dep) || 0) + 1);
-        if (arr) airportCounts.set(arr, (airportCounts.get(arr) || 0) + 1);
-
-        if (dep && arr) {
-          const pairKey1 = `${dep}-${arr}`;
-          const pairKey2 = `${arr}-${dep}`;
-          routeCounts.set(pairKey1, (routeCounts.get(pairKey1) || 0) + 1);
-          if (pairKey1 !== pairKey2) {
-            routeCounts.set(pairKey2, (routeCounts.get(pairKey2) || 0) + 1);
-          }
-        }
-
-        const aircraftName = pirep.aircraft_name
-          ? String(pirep.aircraft_name).toUpperCase()
-          : "";
-        if (aircraftName) {
-          aircraftCounts.set(
-            aircraftName,
-            (aircraftCounts.get(aircraftName) || 0) + 1,
-          );
-        }
-
-        if (pirep.date) {
-          const flightDate = new Date(pirep.date);
-          const hours = flightDate.getUTCHours();
-          if (hours >= 21 || hours <= 5) {
-            nightFlights += 1;
-          }
-        }
-      }
-
-      let membershipDays = 0;
-      if (pilot.joined) {
-        const joinedTime = new Date(pilot.joined).getTime();
-        membershipDays = Math.max(
-          0,
-          Math.floor((Date.now() - joinedTime) / (1000 * 60 * 60 * 24)),
-        );
-      }
-
-      const stats = {
-        totalSeconds,
-        totalHours: totalSeconds / 3600,
-        totalFlights: pireps.length,
-        maxSingleDurationHours: maxSingleSeconds / 3600,
-        airportCounts,
-        routeCounts,
-        aircraftCounts,
-        nightFlights,
-        membershipDays,
-      };
+      const stats = summarizePireps(pireps, pilot.joined);
 
       // Already granted awards
       const { rows: existingGrants } = await connection.query(

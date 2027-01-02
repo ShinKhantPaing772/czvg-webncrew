@@ -166,7 +166,8 @@ describe.skipIf(!suppliedUrl)("PostgreSQL award runtime and native maintenance c
     expect(await eligibility.canPilotUseAircraft(1, { awardreq: firstLight.id })).toBe(true);
     expect((await evaluator.evaluateAndGrantAwards(1)).grantedAwards).toEqual([]);
     const overview = await evaluator.getPilotBadgesOverview(1);
-    expect(overview.totalAvailable).toBe(MASTER_BADGES.length);
+    const retired = MASTER_BADGES.filter(badge => badge.criteria.type === "night_flights");
+    expect(overview.totalAvailable).toBe(MASTER_BADGES.length - retired.length);
     expect(overview.badges.find(badge => badge.name === "First Light")).toMatchObject({ isUnlocked: true, dateAwarded: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
     expect(overview.badges.find(badge => badge.name === "Dawn Flight")?.progress?.current).toBe(2);
   });

@@ -1007,6 +1007,7 @@ export const MASTER_BADGES = [
     criteria: { type: "airports_multi", airports: ["OMDB", "OTHH"], count: 3 },
     featured: null,
   },
+  // Retired: only pilots who already hold these three still see them (isRetiredCriteria in rules.mjs).
   {
     id: 178,
     name: "Night Owl Aviator",
@@ -1045,7 +1046,7 @@ export const MASTER_BADGES = [
     name: "Clean Record 20",
     nameZh: "严谨持身",
     description: "Achieve 20 consecutively approved PIREPs with zero rejections.",
-    descriptionZh: "累计获得 20 次 100% 审核通过且无驳回的有效飞行记录。",
+    descriptionZh: "连续获得 20 次 100% 审核通过且无驳回的有效飞行记录。",
     imageurl: "/badges/badge-challenge-clean-20.svg",
     category: "challenge",
     criteria: { type: "clean_streak", count: 20 },
@@ -1056,7 +1057,7 @@ export const MASTER_BADGES = [
     name: "Flawless Captain 50",
     nameZh: "皓月无瑕",
     description: "Achieve 50 consecutively approved PIREPs with zero rejections.",
-    descriptionZh: "累计获得 50 次 100% 审核通过无驳回记录，严谨执飞典范。",
+    descriptionZh: "连续获得 50 次 100% 审核通过无驳回记录，严谨执飞典范。",
     imageurl: "/badges/badge-challenge-clean-50.svg",
     category: "challenge",
     criteria: { type: "clean_streak", count: 50 },
