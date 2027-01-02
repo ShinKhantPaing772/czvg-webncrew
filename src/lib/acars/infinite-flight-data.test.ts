@@ -3,6 +3,7 @@ import {
   extractAirportFromFlightPlan,
   extractAirportFromRecord,
   extractFlightTime,
+  mergeFlightRecords,
   parseInfiniteFlightDate,
 } from "./infinite-flight-data";
 
@@ -82,6 +83,87 @@ describe("infinite-flight-data", () => {
       };
       expect(extractAirportFromFlightPlan(plan, 0)).toBe("ZGGG");
       expect(extractAirportFromFlightPlan(plan, -1)).toBe("ZSPD");
+    });
+
+    it("skips procedures, runways, and 5-letter waypoints when extracting airports", () => {
+      const plan = {
+        flightPlanItems: [
+          { name: "AMAHE", identifier: "AMAHE", children: null },
+          { name: "ZGGG", identifier: "ZGGG", children: null },
+          {
+            name: "SID1A",
+            identifier: "SID1A",
+            type: 0,
+            children: [{ name: "WPT1", identifier: "WPT1" }],
+          },
+          { name: "ZSPD", identifier: "ZSPD", children: null },
+          {
+            name: "L12R",
+            identifier: "L12R",
+            type: 2,
+            children: [{ name: "RW12R", identifier: "RW12R" }],
+          },
+          { name: "RW12", identifier: "RW12", children: null },
+        ],
+      };
+      expect(extractAirportFromFlightPlan(plan, 0)).toBe("ZGGG");
+      expect(extractAirportFromFlightPlan(plan, -1)).toBe("ZSPD");
+    });
+
+    it("falls back to string-array waypoints when flightPlanItems is empty", () => {
+      const plan = {
+        waypoints: ["ZGGG", "AMAHE", "ZSPD"],
+      };
+      expect(extractAirportFromFlightPlan(plan, 0)).toBe("ZGGG");
+      expect(extractAirportFromFlightPlan(plan, -1)).toBe("ZSPD");
+    });
+  });
+
+  describe("mergeFlightRecords", () => {
+    it("does not overwrite valid fields with null, empty strings, or zero placeholders", () => {
+      const merged = mergeFlightRecords(
+        {
+          id: "flight-1",
+          originAirport: "ZGGG",
+          destinationAirport: "ZSPD",
+          totalTime: 120,
+          fuelUsedKg: 13500,
+        },
+        {
+          originAirport: null,
+          destinationAirport: "",
+          totalTime: 0,
+          fuelUsedKg: null,
+          callsign: "CSN123VG",
+        },
+      );
+
+      expect(merged.originAirport).toBe("ZGGG");
+      expect(merged.destinationAirport).toBe("ZSPD");
+      expect(merged.totalTime).toBe(120);
+      expect(merged.fuelUsedKg).toBe(13500);
+      expect(merged.callsign).toBe("CSN123VG");
+    });
+
+    it("prefers larger cumulative values when fresher telemetry arrives", () => {
+      const merged = mergeFlightRecords(
+        {
+          originAirport: "ZGGG",
+          destinationAirport: null,
+          totalTime: 90,
+          fuelUsedKg: 9000,
+        },
+        {
+          destinationAirport: "ZSPD",
+          totalTime: 128,
+          fuelUsedKg: 14120,
+        },
+      );
+
+      expect(merged.originAirport).toBe("ZGGG");
+      expect(merged.destinationAirport).toBe("ZSPD");
+      expect(merged.totalTime).toBe(128);
+      expect(merged.fuelUsedKg).toBe(14120);
     });
   });
 });

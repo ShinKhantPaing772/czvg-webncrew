@@ -71,7 +71,72 @@ export function getNestedString(
 }
 
 function normalizeIcao(value: string) {
-  return value.replace(/[^a-z0-9]/gi, "").slice(0, 4).toUpperCase();
+  const trimmed = value.trim().toUpperCase();
+  if (!/^[A-Z0-9]{4}$/.test(trimmed)) return "";
+  // Exclude runway/approach tokens such as RW12, R25L, L12R, I25R
+  if (/^RW\d{2}$/.test(trimmed)) return "";
+  return trimmed;
+}
+
+function isPositiveFiniteNumber(value: unknown): value is number {
+  const numeric = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(numeric) && numeric > 0;
+}
+
+/**
+ * Merges two Infinite Flight flight records without allowing null, empty, or
+ * zero placeholder values in `incoming` to overwrite valid data in `base`.
+ * For cumulative telemetry fields (`totalTime`, `fuelUsedKg`, `landingCount`),
+ * keeps the larger positive value so stale snapshots never regress fresher data.
+ */
+export function mergeFlightRecords(
+  base: UnknownRecord,
+  incoming: UnknownRecord,
+): UnknownRecord {
+  const merged: UnknownRecord = { ...base };
+  const monotonicNumericKeys = new Set([
+    "totalTime",
+    "totalFlightTime",
+    "dayTime",
+    "nightTime",
+    "fuelUsedKg",
+    "fuelUsed",
+    "fuelBurnedKg",
+    "fuelBurned",
+    "landingCount",
+    "xp",
+  ]);
+
+  for (const [key, value] of Object.entries(incoming)) {
+    if (value === null || value === undefined) continue;
+    if (typeof value === "string" && !value.trim()) continue;
+    if (Array.isArray(value) && value.length === 0 && Array.isArray(merged[key]) && (merged[key] as unknown[]).length > 0) {
+      continue;
+    }
+
+    if (monotonicNumericKeys.has(key)) {
+      const nextNum = typeof value === "number" ? value : Number(value);
+      const prevNum =
+        typeof merged[key] === "number"
+          ? (merged[key] as number)
+          : Number(merged[key]);
+      if (!Number.isFinite(nextNum) || nextNum <= 0) {
+        if (!isPositiveFiniteNumber(prevNum)) {
+          merged[key] = value;
+        }
+        continue;
+      }
+      if (isPositiveFiniteNumber(prevNum) && prevNum > nextNum) {
+        continue;
+      }
+      merged[key] = value;
+      continue;
+    }
+
+    merged[key] = value;
+  }
+
+  return merged;
 }
 
 function normalizeDurationSeconds(key: string, value: number) {
@@ -226,6 +291,13 @@ export function extractAirportFromRecord(
   return "";
 }
 
+function isProcedureFlightPlanItem(item: UnknownRecord) {
+  if (Array.isArray(item.children) && item.children.length > 0) {
+    return true;
+  }
+  return false;
+}
+
 export function extractAirportFromFlightPlan(
   plan: UnknownRecord,
   index: 0 | -1,
@@ -240,16 +312,41 @@ export function extractAirportFromFlightPlan(
 
   if (direct) return direct;
 
-  const items = getArray(root.flightPlanItems ?? root.waypoints ?? root.items);
-  const item = index === 0 ? items[0] : items[items.length - 1];
+  const items = getArray(root.flightPlanItems ?? root.items);
+  if (items.length > 0) {
+    const ordered = index === 0 ? items : [...items].reverse();
+    for (const item of ordered) {
+      if (isProcedureFlightPlanItem(item)) continue;
+      const candidate = extractAirportFromRecord(item, [
+        "icao",
+        "icaoCode",
+        "identifier",
+        "airportIdentifier",
+        "name",
+      ]);
+      if (candidate) return candidate;
+    }
+  }
 
-  if (!item) return "";
+  if (Array.isArray(root.waypoints)) {
+    const orderedWaypoints =
+      index === 0 ? root.waypoints : [...root.waypoints].reverse();
+    for (const waypoint of orderedWaypoints) {
+      if (typeof waypoint === "string") {
+        const candidate = normalizeIcao(waypoint);
+        if (candidate) return candidate;
+      } else if (waypoint && typeof waypoint === "object") {
+        const candidate = extractAirportFromRecord(waypoint as UnknownRecord, [
+          "icao",
+          "icaoCode",
+          "identifier",
+          "airportIdentifier",
+          "name",
+        ]);
+        if (candidate) return candidate;
+      }
+    }
+  }
 
-  return extractAirportFromRecord(item, [
-    "icao",
-    "icaoCode",
-    "identifier",
-    "airportIdentifier",
-    "name",
-  ]);
+  return "";
 }

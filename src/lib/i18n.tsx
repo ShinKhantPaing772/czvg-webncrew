@@ -1773,14 +1773,16 @@ export const EN_TO_ZH_PHRASES: Record<string, string> = {
   "Please wait for the available aircraft list to finish loading.": "请等待可用机型列表加载完成。",
   "The available aircraft list could not be loaded. Refresh the page before importing ACARS.":
     "可用机型列表加载失败，请刷新页面后再导入 ACARS。",
-  "ACARS data loaded from your most recent Infinite Flight flight.":
-    "已从您最近一次 Infinite Flight 航班导入 ACARS 数据。",
+  "ACARS data loaded from your most recent Infinite Flight flight. If you just landed, that flight can take up to 5 minutes to appear.":
+    "已从您最近一次 Infinite Flight 航班导入 ACARS 数据。如果您刚刚落地，该航班最多可能需要 5 分钟才会显示。",
   "ACARS data loaded from your current Infinite Flight flight.":
     "已从您当前 Infinite Flight 航班导入 ACARS 数据。",
   "Flight time is currently estimated from the flight start time.":
     "飞行时间目前根据起飞时间估算。",
-  "Infinite Flight has not finalized fuel used yet; import again after it finalizes the logbook entry.":
-    "Infinite Flight 尚未完成燃油结算，请待航日志入账后再次导入。",
+  "Infinite Flight has not finalized fuel used yet; import again in 5 minutes.":
+    "Infinite Flight 尚未完成燃油结算，请 5 分钟后再次导入。",
+  "No active or recently completed Infinite Flight flight found for this pilot. If you just landed, try again in 5 minutes.":
+    "未找到该飞行员正在进行或最近完成的 Infinite Flight 航班。如果您刚刚落地，请 5 分钟后重试。",
   "Flight number must be at least 2 characters.": "航班号至少需要 2 个字符。",
   "Departure ICAO must be exactly 4 characters.": "起飞机场 ICAO 必须为 4 位。",
   "Arrival ICAO must be exactly 4 characters.": "到达机场 ICAO 必须为 4 位。",

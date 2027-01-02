@@ -64,7 +64,10 @@ export async function authFetch(
           : input.toString()
         : null;
 
-  if (!isTestEnv && method === "GET" && urlKey && !init?.signal) {
+  const bypassCache =
+    init?.cache === "no-store" || init?.cache === "reload";
+
+  if (!isTestEnv && method === "GET" && urlKey && !init?.signal && !bypassCache) {
     const cached = responseCache.get(urlKey);
     if (cached && Date.now() - cached.timestamp < GET_CACHE_TTL_MS) {
       return toResponse(cached);

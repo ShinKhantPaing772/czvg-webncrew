@@ -400,11 +400,12 @@ export default function FilePirep() {
       const explicitFlightId = searchParams.get("flightId")?.trim();
       const params = new URLSearchParams({
         pilotId: String(user.id),
-        refresh: "true",
       });
       if (explicitFlightId) params.set("flightId", explicitFlightId);
 
-      const response = await authFetch(`/api/acars/current-flight?${params}`);
+      const response = await authFetch(`/api/acars/current-flight?${params}`, {
+        cache: "no-store",
+      });
       const data: AcarsResponse = await response.json();
 
       if (!response.ok || !data.acars) {
@@ -442,8 +443,17 @@ export default function FilePirep() {
         (fieldName) => !filledFields.includes(fieldName),
       );
 
+      const previousValues = form.getValues();
+      const clearedStaleAcarsFields: Partial<FormValues> = {};
+      for (const fieldName of acarsFilledFields) {
+        if (!filledFields.includes(fieldName)) {
+          clearedStaleAcarsFields[fieldName] = "";
+        }
+      }
+
       form.reset({
-        ...form.getValues(),
+        ...previousValues,
+        ...clearedStaleAcarsFields,
         ...acarsValues,
       });
       setAcarsFilledFields(filledFields);
@@ -451,7 +461,7 @@ export default function FilePirep() {
 
       const acarsMessages = [
         data.meta?.source === "recent"
-          ? "ACARS data loaded from your most recent Infinite Flight flight."
+          ? "ACARS data loaded from your most recent Infinite Flight flight. If you just landed, that flight can take up to 5 minutes to appear."
           : "ACARS data loaded from your current Infinite Flight flight.",
       ];
       if (data.meta?.flightTimeEstimated) {
@@ -461,7 +471,7 @@ export default function FilePirep() {
       }
       if (data.meta?.fuelPending) {
         acarsMessages.push(
-          "Infinite Flight has not finalized fuel used yet; import again after it finalizes the logbook entry.",
+          "Infinite Flight has not finalized fuel used yet; import again in 5 minutes.",
         );
       }
       setAcarsMessage(acarsMessages.join(" "));
