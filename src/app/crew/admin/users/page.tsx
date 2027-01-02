@@ -14,6 +14,7 @@ import {
   Save,
   Pencil,
   RefreshCw,
+  Trash2,
 } from "lucide-react";
 import { CrewHeader } from "@/components/crew-header";
 import { CrewPageHeader } from "@/components/crew-ui";
@@ -133,6 +134,7 @@ export default function Users() {
   const [activeTab, setActiveTab] = useState("all");
   const [selectedUser, setSelectedUser] = useState<Pilots | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [isRefreshingIF, setIsRefreshingIF] = useState(false);
   const [isEditingUser, setIsEditingUser] = useState(false);
   const [editForm, setEditForm] = useState<UserEditForm>({
@@ -189,7 +191,7 @@ export default function Users() {
       user.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       user.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
       user.ifc.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      user.callsign.toLowerCase().includes(searchQuery.toLowerCase());
+      (user.callsign || "").toLowerCase().includes(searchQuery.toLowerCase());
     const matchesStatus =
       statusFilter === "all"
         ? true
@@ -404,10 +406,16 @@ export default function Users() {
   const handleUpdateUser = async (user: Pilots) => {
     const name = editForm.name.trim();
     const email = editForm.email.trim();
-    const callsign = editForm.callsign.trim();
+    const nextStatus = Number(editForm.status);
+    const isRejected = nextStatus === 2;
+    const callsign = isRejected ? "" : editForm.callsign.trim();
 
-    if (!name || !email || !callsign) {
-      setUpdateError("Name, email, and assigned callsign are required.");
+    if (!name || !email || (!isRejected && !callsign)) {
+      setUpdateError(
+        isRejected
+          ? "Name and email are required."
+          : "Name, email, and assigned callsign are required.",
+      );
       return;
     }
 
@@ -416,7 +424,7 @@ export default function Users() {
       return;
     }
 
-    if (!callsignPattern.test(callsign)) {
+    if (!isRejected && !callsignPattern.test(callsign)) {
       setUpdateError("Callsign must match China Southern ###VG.");
       return;
     }
@@ -505,6 +513,7 @@ export default function Users() {
   // Handle user rejection
   const handleRejectUser = async (user: Pilots) => {
     setIsUpdating(true);
+    setUpdateError("");
     try {
       const response = await authFetch("/api/admin/users", {
         method: "PUT",
@@ -523,12 +532,41 @@ export default function Users() {
         setAdminNotes("");
         await loadUsers();
       } else {
-        console.error("Error rejecting user:", data.message);
+        setUpdateError(data.message || "Error rejecting user.");
       }
     } catch (error) {
       console.error("Error rejecting user:", error);
+      setUpdateError("Error rejecting user.");
     } finally {
       setIsUpdating(false);
+    }
+  };
+
+  // Handle permanent deletion of a rejected user
+  const handleDeleteUser = async (user: Pilots) => {
+    setIsDeleting(true);
+    setUpdateError("");
+    try {
+      const response = await authFetch(
+        `/api/admin/users?id=${encodeURIComponent(user.id)}`,
+        {
+          method: "DELETE",
+        },
+      );
+      const data = await response.json();
+      if (response.ok && data.success) {
+        setSelectedUser(null);
+        setAdminNotes("");
+        await loadUsers();
+      } else {
+        setUpdateError(data.message || "Error deleting user.");
+        await refreshSelectedUser(user.id);
+      }
+    } catch (error) {
+      console.error("Error deleting user:", error);
+      setUpdateError("Error deleting user.");
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -813,7 +851,7 @@ export default function Users() {
                                             {user.name}
                                           </h3>
                                           <p className="text-sm text-muted-foreground">
-                                            {user.callsign}
+                                            {user.callsign || "Unassigned"}
                                           </p>
                                           <div className="mt-1">
                                             {getStatusBadge("" + user.status)}
@@ -877,8 +915,20 @@ export default function Users() {
                                               </Label>
                                               <Input
                                                 id={`callsign-${user.id}`}
-                                                value={editForm.callsign}
-                                                disabled={!isEditingUser}
+                                                value={
+                                                  editForm.status === "2"
+                                                    ? ""
+                                                    : editForm.callsign
+                                                }
+                                                placeholder={
+                                                  editForm.status === "2"
+                                                    ? "Released when rejected"
+                                                    : "China Southern 123VG"
+                                                }
+                                                disabled={
+                                                  !isEditingUser ||
+                                                  editForm.status === "2"
+                                                }
                                                 onChange={(event) =>
                                                   handleEditFormChange(
                                                     "callsign",
@@ -1303,9 +1353,9 @@ export default function Users() {
                                                   </AlertDialogTitle>
                                                   <AlertDialogDescription>
                                                     This will reject the
-                                                    application and notify the
-                                                    applicant. This action cannot
-                                                    be undone.
+                                                    application, release its
+                                                    assigned callsign, and
+                                                    notify the applicant.
                                                   </AlertDialogDescription>
                                                 </AlertDialogHeader>
                                                 <AlertDialogFooter>
@@ -1369,6 +1419,66 @@ export default function Users() {
                                               </AlertDialogContent>
                                             </AlertDialog>
                                           </div>
+                                        </div>
+                                      )}
+
+                                      {user.status === 2 && (
+                                        <div className="space-y-3 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/50 dark:bg-red-950/20 p-4">
+                                          <div>
+                                            <p className="text-sm font-medium text-red-900 dark:text-red-200">
+                                              Delete Rejected Account
+                                            </p>
+                                            <p className="mt-1 text-xs text-red-800/80 dark:text-red-300/80">
+                                              Permanently remove this rejected
+                                              applicant and its application
+                                              record. Accounts with flight or
+                                              scheduling history cannot be
+                                              deleted.
+                                            </p>
+                                          </div>
+                                          <AlertDialog>
+                                            <AlertDialogTrigger asChild>
+                                              <Button
+                                                type="button"
+                                                variant="destructive"
+                                                disabled={
+                                                  isDeleting || isUpdating
+                                                }
+                                                className="w-full"
+                                              >
+                                                <Trash2 className="mr-2 h-4 w-4" />
+                                                {isDeleting
+                                                  ? "Deleting..."
+                                                  : "Delete Rejected User"}
+                                              </Button>
+                                            </AlertDialogTrigger>
+                                            <AlertDialogContent className="bg-white dark:bg-zinc-950 text-slate-900 dark:text-slate-100">
+                                              <AlertDialogHeader>
+                                                <AlertDialogTitle>
+                                                  Delete {user.name}?
+                                                </AlertDialogTitle>
+                                                <AlertDialogDescription>
+                                                  This permanently deletes this
+                                                  rejected account and its
+                                                  application data. This action
+                                                  cannot be undone.
+                                                </AlertDialogDescription>
+                                              </AlertDialogHeader>
+                                              <AlertDialogFooter>
+                                                <AlertDialogCancel>
+                                                  Cancel
+                                                </AlertDialogCancel>
+                                                <AlertDialogAction
+                                                  onClick={() =>
+                                                    handleDeleteUser(user)
+                                                  }
+                                                  disabled={isDeleting}
+                                                >
+                                                  Delete
+                                                </AlertDialogAction>
+                                              </AlertDialogFooter>
+                                            </AlertDialogContent>
+                                          </AlertDialog>
                                         </div>
                                       )}
 

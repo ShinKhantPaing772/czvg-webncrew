@@ -16,6 +16,10 @@ import {
 } from "@/lib/infinite-flight-api";
 import { isIfcLookupRateLimited } from "@/lib/infinite-flight/lookup-rate-limit";
 import { extractInfiniteFlightMetrics } from "@/lib/infinite-flight/user-metrics";
+import {
+  CallsignPoolExhaustedError,
+  generateUniqueCallsign,
+} from "@/lib/callsign";
 import { canPilotLogIn, getCrewLandingPath } from "@/lib/pilot-status";
 import { isValidSignupName } from "@/lib/utils/signup-name";
 import {
@@ -190,21 +194,6 @@ async function createAuthToken(pilotId: number, email: string) {
   return tokenString;
 }
 
-async function generateUniqueCallsign() {
-  while (true) {
-    const randomNumber = Math.floor(Math.random() * 900) + 100; // Generate random 3-digit number
-    const callsign = `China Southern ${randomNumber}VG`;
-
-    const existingCallsign = await models.Pilot.findOne({
-      where: { callsign },
-    });
-
-    if (!existingCallsign) {
-      return callsign;
-    }
-  }
-}
-
 /**
  * Looks the IFC username up on the server. Whatever the signup form sends
  * about the IF account can be edited, so only this result is stored. It is
@@ -353,7 +342,21 @@ async function handleSignup(
   const ifIdentity = ifLookup.identity;
 
   const hashedPassword = await bcryptjs.hash(password, 10);
-  const callsign = await generateUniqueCallsign();
+  let callsign: string;
+  try {
+    callsign = await generateUniqueCallsign(models.Pilot);
+  } catch (error) {
+    if (error instanceof CallsignPoolExhaustedError) {
+      return NextResponse.json(
+        {
+          error:
+            "All system callsigns are currently assigned. Please contact staff on the IFC.",
+        },
+        { status: 503 },
+      );
+    }
+    throw error;
+  }
 
   const pilot = await models.Pilot.create({
     email: normalizedEmail,

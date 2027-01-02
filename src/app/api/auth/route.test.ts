@@ -384,4 +384,18 @@ describe("POST /api/auth signup", () => {
     expect(mocks.getInfiniteFlightUser).not.toHaveBeenCalled();
     expect(mocks.createPilot).not.toHaveBeenCalled();
   });
+
+  it("returns 503 instead of hanging when all 900 callsigns are occupied", async () => {
+    mocks.findPilot
+      .mockResolvedValueOnce(null) // email check
+      .mockResolvedValueOnce(null) // ifc check
+      .mockResolvedValue({ id: 99, status: 1 }); // every callsign occupied
+
+    const response = await POST(signupRequest());
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body.error).toMatch(/callsigns/i);
+    expect(mocks.createPilot).not.toHaveBeenCalled();
+  });
 });

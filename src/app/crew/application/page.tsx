@@ -353,7 +353,7 @@ export default function ApplicationStatusPage() {
                 <InfoItem
                   icon={User}
                   label="Callsign"
-                  value={applicant.callsign}
+                  value={applicant.callsign || "Not assigned"}
                 />
                 <InfoItem icon={Mail} label="Email" value={applicant.email} />
                 {applicant.examScore !== null && (
