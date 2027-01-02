@@ -382,7 +382,6 @@ export async function PUT(request: Request) {
     return NextResponse.json({
       success: true,
       message: "Pilot Updated Successfully",
-      user: pilot,
     });
   } catch (error) {
     console.error("Error updating pilot", error);
