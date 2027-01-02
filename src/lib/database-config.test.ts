@@ -11,6 +11,10 @@ describe("PostgreSQL connection configuration", () => {
     });
   });
 
+  it("lets PostgreSQL close the idle sessions of a frozen process", () => {
+    expect(postgresDatabaseConfiguration({}).dialectOptions.options).toBe("-c idle_session_timeout=10000");
+  });
+
   it("accepts Aiven's custom port and PEM certificate", () => {
     const configuration = postgresDatabaseConfiguration({ DB_PORT: "25432", DB_SSL_CA: "line-one\\nline-two", DB_POOL_MAX: "4" });
     expect(configuration.port).toBe(25432);
