@@ -2,7 +2,8 @@ import { after, NextResponse } from "next/server";
 import { QueryTypes } from "sequelize";
 import { models } from "@/lib/models";
 import sequelize from "@/lib/database";
-import { requirePermission } from "@/lib/server-auth";
+import { canAccessCrewCenter } from "@/lib/pilot-status";
+import { hasPermission, requirePermission } from "@/lib/server-auth";
 import {
   CALLSIGN_PATTERN,
   CallsignPoolExhaustedError,
@@ -287,6 +288,36 @@ export async function PUT(request: Request) {
         { success: false, message: "Pilot not found" },
         { status: 404 },
       );
+    }
+
+    // The email decides who can reset the password, and the status who can sign
+    // in to the crew area, so neither may be used against someone with
+    // permissions the editor lacks. Reactivating them, or deciding on an
+    // application (status 0), is fine.
+    const currentStatus = Number(pilot.get("status"));
+    const changesEmail =
+      updateFields.email !== undefined &&
+      updateFields.email !== String(pilot.get("email")).toLowerCase();
+    const shutsOut =
+      currentStatus !== 0 &&
+      updateFields.status !== undefined &&
+      updateFields.status !== currentStatus &&
+      !canAccessCrewCenter(Number(updateFields.status));
+    if (changesEmail || shutsOut) {
+      const held = await models.Permission.findAll({
+        where: { userid: Number(pilot.get("id")) },
+        attributes: ["name"],
+      });
+      if (held.some(({ name }) => !hasPermission(auth.user, name))) {
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              "This person has permissions you don't have, so only a Super Admin can change their email or deactivate them",
+          },
+          { status: 403 },
+        );
+      }
     }
 
     const previousStatus = Number(pilot.get("status"));

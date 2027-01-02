@@ -378,7 +378,10 @@ export default function AdminPermissions() {
           actions={
           <Dialog
             open={showAddAdminDialog}
-            onOpenChange={setShowAddAdminDialog}
+            onOpenChange={(open) => {
+              setShowAddAdminDialog(open);
+              setError("");
+            }}
           >
             <DialogTrigger asChild>
               <Button>
@@ -422,6 +425,12 @@ export default function AdminPermissions() {
                     </SelectContent>
                   </Select>
                 </div>
+
+                {error && (
+                  <p role="alert" className="text-sm text-red-700">
+                    {error}
+                  </p>
+                )}
 
                 <DialogFooter>
                   <Button
@@ -627,7 +636,7 @@ export default function AdminPermissions() {
             }
           }}
         >
-          <DialogContent>
+          <DialogContent className="max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Edit Permissions</DialogTitle>
               <DialogDescription>
@@ -661,6 +670,12 @@ export default function AdminPermissions() {
                 </div>
               ))}
             </div>
+
+            {error && (
+              <p role="alert" className="text-sm text-red-700">
+                {error}
+              </p>
+            )}
 
             <DialogFooter>
               <Button variant="outline" onClick={() => setSelectedAdmin(null)}>

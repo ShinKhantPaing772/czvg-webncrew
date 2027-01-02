@@ -5,6 +5,7 @@ import {
   resetPassword,
   verifyPasswordResetOtp,
 } from "@/lib/auth/password-reset";
+import { clearLoginAttempts } from "@/lib/auth/login-rate-limit";
 
 export async function POST(request: Request) {
   try {
@@ -20,8 +21,12 @@ export async function POST(request: Request) {
         return requestPasswordResetOtp(email);
       case "verify":
         return verifyPasswordResetOtp(email, body.otp);
-      case "reset":
-        return resetPassword(email, body.otp, body.password);
+      case "reset": {
+        const response = await resetPassword(email, body.otp, body.password);
+        // Too many wrong passwords must not block the new one.
+        if (response.ok) await clearLoginAttempts(email, request);
+        return response;
+      }
       default:
         return NextResponse.json({ error: "Invalid action" }, { status: 400 });
     }
